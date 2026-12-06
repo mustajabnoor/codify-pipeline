@@ -84,6 +84,63 @@ begin
   update public.app_settings set ai_enabled = true;
 end;
 $$;
+-- API keys: saved, hinted, revealed and removed only through the functions.
+do $$
+begin
+  if (select count(*) from public.integration_keys) <> 13 then
+    raise exception 'team member should see 13 integration keys';
+  end if;
+  perform public.set_integration_key('apollo_api_key', '  apollo-test-key-1234  ');
+  if (select hint from public.integration_keys where key = 'apollo_api_key') <> '1234'
+     or not (select is_set from public.integration_keys where key = 'apollo_api_key')
+     or (select updated_by from public.integration_keys where key = 'apollo_api_key') <> 'owner@example.com' then
+    raise exception 'set_integration_key did not record the key';
+  end if;
+  perform public.set_integration_key('apollo_api_key', 'apollo-test-key-5678');
+  if public.reveal_integration_key('apollo_api_key') <> 'apollo-test-key-5678' then
+    raise exception 'reveal_integration_key should return the latest value';
+  end if;
+  perform public.set_integration_key('reddit_user_agent', 'short');
+  if (select hint from public.integration_keys where key = 'reddit_user_agent') is not null then
+    raise exception 'short values must not get a hint';
+  end if;
+  perform public.clear_integration_key('reddit_user_agent');
+  if (select is_set from public.integration_keys where key = 'reddit_user_agent')
+     or public.reveal_integration_key('reddit_user_agent') is not null then
+    raise exception 'clear_integration_key did not remove the key';
+  end if;
+  begin
+    perform public.set_integration_key('not_a_key', 'value-value-value');
+    raise exception 'unknown keys should be refused';
+  exception when invalid_parameter_value then
+    null;
+  end;
+  begin
+    perform public.set_integration_key('hunter_api_key', '   ');
+    raise exception 'blank values should be refused';
+  exception when invalid_parameter_value then
+    null;
+  end;
+  begin
+    update public.integration_keys set is_set = true where key = 'hunter_api_key';
+    raise exception 'team member should not write integration_keys directly';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform 1 from vault.decrypted_secrets;
+    raise exception 'team member should not read the vault';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.integration_keys_for_agent();
+    raise exception 'integration_keys_for_agent is for the agent only';
+  exception when insufficient_privilege then
+    null;
+  end;
+end;
+$$;
 reset role;
 
 -- 4. Signed-in stranger sees nothing and cannot write.
@@ -108,6 +165,21 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+  if (select count(*) from public.integration_keys) <> 0 then
+    raise exception 'non-member must not see integration keys';
+  end if;
+  begin
+    perform public.reveal_integration_key('apollo_api_key');
+    raise exception 'non-member must not reveal keys';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.set_integration_key('apollo_api_key', 'stranger-value-0000');
+    raise exception 'non-member must not save keys';
+  exception when insufficient_privilege then
+    null;
+  end;
 end;
 $$;
 reset role;
@@ -120,6 +192,28 @@ begin
   raise exception 'anon should not read leads';
 exception when insufficient_privilege then
   null;
+end;
+$$;
+reset role;
+
+-- 5b. anon can't call the key functions; the agent (service role) reads saved keys.
+set role anon;
+do $$
+begin
+  perform public.reveal_integration_key('apollo_api_key');
+  raise exception 'anon should not reveal keys';
+exception when insufficient_privilege then
+  null;
+end;
+$$;
+reset role;
+set role service_role;
+do $$
+begin
+  if (select value from public.integration_keys_for_agent() where key = 'apollo_api_key') <> 'apollo-test-key-5678'
+     or (select count(*) from public.integration_keys_for_agent()) <> 1 then
+    raise exception 'integration_keys_for_agent should return the one saved key';
+  end if;
 end;
 $$;
 reset role;

@@ -17,6 +17,7 @@ from agent.core.config import Settings
 from agent.core.db import DryRunRepository, Repository, SupabaseRepository
 from agent.core.dedupe import Action
 from agent.core.errors import AgentError, FatalRunError
+from agent.core.keys import load_stored_keys
 from agent.core.log import setup_logging
 from agent.core.models import RunError, RunStats, RunStatus
 from agent.core.pipeline import Assess, process_candidate
@@ -305,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
             print(name)
         return 0
 
-    settings = Settings()
+    settings = load_stored_keys(Settings())
     if args.command == "summary":
         return run_summary(settings, dry_run=args.dry_run, test=args.test)
 

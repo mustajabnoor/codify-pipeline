@@ -100,6 +100,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"integration_keys": {
+                  Row: {
+                    "created_at": string,"hint": string | null,"is_set": boolean,"key": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"hint"?: string | null,"is_set"?: boolean,"key": string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"hint"?: string | null,"is_set"?: boolean,"key"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"leads": {
                   Row: {
                     "best_channel": Database["public"]['Enums']["channel"] | null,"city": string | null,"company_name": string,"company_size": string | null,"country": string | null,"created_at": string,"description": string | null,"domain": string | null,"first_source": Database["public"]['Enums']["lead_source"],"fit_score": number | null,"funding_amount": number | null,"funding_date": string | null,"funding_round": string | null,"id": string,"industry": string | null,"last_contacted_at": string | null,"next_follow_up_at": string | null,"notes": string | null,"owner": string | null,"pain_point": string | null,"score_reason": string | null,"service_fit": (Database["public"]['Enums']["service"])[],"source_platform": string | null,"status": Database["public"]['Enums']["lead_status"],"tech_stack": (string)[],"updated_at": string,"website": string | null
@@ -262,8 +276,22 @@ isOneToOne: false
                 }
           }
           Functions: {
-            "is_team_member":
+            "clear_integration_key":
+{ Args: { "p_key": string }; Returns: undefined
+                           },
+"integration_keys_for_agent":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "key": string,"value": string
+            }[]
+                           },
+"is_team_member":
 { Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"reveal_integration_key":
+{ Args: { "p_key": string }; Returns: string
+                           },
+"set_integration_key":
+{ Args: { "p_key": string,"p_value": string }; Returns: undefined
                            }
           }
           Enums: {

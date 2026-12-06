@@ -8,7 +8,7 @@ Read this file fully at the start of every session. It holds every product and t
 
 An agent runs on a schedule, watches the web for **buying signals** (someone who needs a developer *right now*), turns each signal into a qualified lead with business + contact details, scores it with AI, drafts a personalized outreach message, and stores everything in one database. A dashboard at **https://pipeline.codify-labs.com** lets the team review, approve and track leads from desktop or phone.
 
-**Nothing is ever sent to a lead automatically.** Humans approve every outreach.
+**Nothing is ever sent to a lead automatically.** A human reviews every message and sends it with a click.
 
 ### Services Codify Labs sells (used for scoring and messaging)
 - MVP / web and mobile app development (incl. Bubble.io — 5+ yrs, Stripe Connect marketplaces)
@@ -32,7 +32,7 @@ An agent runs on a schedule, watches the web for **buying signals** (someone who
 | Dashboard | **Next.js (App Router) + TypeScript + Tailwind + shadcn/ui**, hosted on **Vercel** at `pipeline.codify-labs.com`; npm, Node 22, exact versions pinned |
 | Scheduling | **GitHub Actions** cron workflows (one workflow per source) |
 | Alerts | **Slack** — daily summary + run alerts via an Incoming Webhook (phase 2); `/run <source>` slash command via a dashboard API route that triggers the source's GitHub workflow (phase 3) |
-| Email sending | Not built in. Approved leads are exported/pushed to **Instantly or Smartlead** — phase 4 |
+| Email sending | Planned (decided 2026-12-06): a **Send** button on each reviewed email in the dashboard, sending through **Gmail** (Gmail API) or an **Apollo sequence**, picked with a toggle in Settings. Replaces the earlier Instantly/Smartlead plan |
 
 ## 3. Repository layout
 
@@ -157,6 +157,7 @@ Write schema as SQL migrations in `/supabase/migrations` (named `YYYYMMDDHHMMSS_
 - `do_not_contact` — email, domain, reason, created_at
 - `source_platforms` — key (PK, e.g. `remoteok`), source, name, available, enabled, needs_ai, sort_order, last_run_at, last_run_status, last_run_items, last_run_leads_new, last_run_error, updated_by. Team members may only update `enabled` / `updated_by` (column grants); the agent writes the run fields.
 - `app_settings` — one row (`id = true`): ai_enabled, updated_by. Team members may only update `ai_enabled` / `updated_by`.
+- `integration_keys` — key (PK, the agent's Settings field, e.g. `apollo_api_key`), is_set, hint (last 4 chars, only for values ≥ 12 chars), updated_by. Values live in **Supabase Vault** (secret `codify_<key>`), never in a table. Team members read this table and call `set_integration_key` / `clear_integration_key` / `reveal_integration_key` (security definer, `is_team_member()` checked); the agent calls `integration_keys_for_agent()` (service role only). CI stubs the vault in `ci_bootstrap.sql`.
 - `leads.source_platform` and `signals.platform` reference `source_platforms(key)`.
 
 **Views** (for the dashboard)
@@ -177,6 +178,7 @@ Screens:
 6. **Sources** — edit `source_configs` (keywords, cities, subreddits), enable/disable, "Run now".
 7. **Agent health** — last run per source, status, leads found, errors, token cost.
 8. **Do-not-contact** — add/remove entries.
+9. **Settings** — API keys and tokens per source, hidden by default.
 
 Implementation (`dashboard/`, details in `dashboard/README.md`):
 - Next.js 16 with **Cache Components** on (it becomes the default in the next major). Pages render a static frame and stream user data behind `<Suspense>`; never read cookies or the session at the top of a layout. Next's bundled docs (`node_modules/next/dist/docs/`) are the reference; this version differs from older Next.js.
@@ -191,6 +193,7 @@ Implementation (`dashboard/`, details in `dashboard/README.md`):
 - Agent health (`/health`): runs from the last 7 days per source (enabled sources always listed; `fixture` hidden), last run's counts, tokens, cost and errors, and the same "no run in 26h" warning as the Slack summary (`src/lib/health.ts`). Sources with every platform off, or paused while AI is off, aren't flagged (`expectedSources` in `src/lib/platforms.ts` mirrors `expected_sources` in `agent/core/db.py`).
 - Export (`/leads/export?format=xlsx|csv&<filters>`): all matching leads up to 5,000, one row per lead with the primary contact and the latest draft (edited `final_body` if any, else `draft_body`). CSV neutralises cells that spreadsheets would run as formulas. `.xlsx` uses exceljs (its old `uuid` is overridden in `package.json`).
 - `src/lib/database.types.ts` is generated from the migrations (`npm run gen:types`); CI fails when it's stale.
+- Settings (`/settings`, `src/app/(app)/settings/`): one card per source with its API keys (`KEY_SECTIONS` in `src/lib/integrations.ts`; a test checks it against the migration). Inputs are password fields; Show fetches a saved key only when pressed and hiding clears it from the page. Saving replaces the key, Remove falls back to the GitHub secret.
 - Hosting: Vercel project in the owner's own Vercel account (not the client account linked to the same GitHub login), root directory `dashboard`, deploying `main` to production. Env vars: Production = pipeline-prod URL + anon key; Preview = pipeline-dev. pipeline-prod Supabase Auth: Site URL `https://pipeline.codify-labs.com`, redirect URL `https://pipeline.codify-labs.com/**`; users added in Auth → Users and `team_members`.
 - shadcn/ui components are in `src/components/ui` (new-york style). The shadcn registry (ui.shadcn.com) is blocked in Claude Code cloud sessions, so components there are copied from the shadcn GitHub repo.
 
@@ -231,8 +234,11 @@ REDDIT_CLIENT_ID=                 # not used yet: social reads public RSS until 
 REDDIT_CLIENT_SECRET=
 REDDIT_USER_AGENT=
 PRODUCTHUNT_TOKEN=
+PROSPEO_API_KEY=
 SLACK_WEBHOOK_URL=                # Slack Incoming Webhook for the alerts channel
 ```
+
+API keys can also be saved on the dashboard's Settings page (Supabase Vault). At the start of every run the agent reads them (`agent/core/keys.py`) and a saved key **wins over** the env var of the same name; if they can't be read it logs a warning and uses the env vars. `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` always come from env vars.
 
 In Claude Code cloud sessions, these are set in the environment's settings. If a key is missing, the code must fail clearly for that source only, not crash the whole run.
 
@@ -242,7 +248,7 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
 
 ## 11. Guardrails (non-negotiable)
 
-- **Never send outreach automatically.** The system only drafts. Sending happens after human approval, through an external tool.
+- **Never send outreach automatically.** The system only drafts. An email is sent only when a human clicks Send on that reviewed email (Gmail or Apollo sequence). No bulk or scheduled sending.
 - **Never scrape LinkedIn** directly or log into any site with personal credentials. Use official APIs, RSS, Apify actors, or search APIs.
 - Respect each API's rate limits and terms; add backoff and retries.
 - Always honor `do_not_contact`; every outreach draft must allow an opt-out line.
@@ -266,9 +272,13 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
   - 3.4 Today KPIs + Agent health (done)
   - 3.5 Vercel deploy (done; live at https://pipeline.codify-labs.com since 2026-10-30, signed in with magic link)
   - 3.6 Source platforms: platform on every lead/signal, Sources page with per-platform switches + last run, Claude API switch with score-later (done; migration `20261102100000_source_platforms.sql` must be applied to dev and prod before the code runs)
-- **Phase 4 — More sources:** Social listening, Product launches, then Google Maps, Tech-stack, Agency partners.
+- **Phase 4 — More sources:** Social listening, then (decided 2026-12-06, ahead of the rest) Apollo + Prospeo and in-app sending; Product launches, Google Maps, Tech-stack and Agency partners are paused until those ship.
   - 4.1 Social listening: Reddit via public RSS (done; ships switched off. The Reddit API keys in the cloud environment are placeholders, and on 2026-11-03 Reddit answered 429 to unauthenticated feed requests from a cloud IP, so check a manual dry run from GitHub Actions before relying on it. F5Bot and Indie Hackers come later)
-- **Phase 5 — Outreach:** push approved leads to Instantly/Smartlead, reply import + AI reply categorization, follow-up reminders, source performance view.
+  - 4.2 Settings page: API keys per source in Supabase Vault, read by the agent (done; migration `20261206100000_integration_keys.sql` must be applied to dev and prod)
+  - 4.3 Apollo + Prospeo as contact finders next to Hunter (each switchable; Prospeo built but off until its key is added)
+  - 4.4 Prospect database source: Apollo + Prospeo company/people search with filters from `source_configs` (new `lead_source`)
+  - 4.5 Send from the dashboard: Send button on approved email drafts, provider toggle Gmail / Apollo sequence
+- **Phase 5 — Outreach:** reply import + AI reply categorization, follow-up reminders, source performance view.
 
 ## 13. How Claude should work in this repo
 
