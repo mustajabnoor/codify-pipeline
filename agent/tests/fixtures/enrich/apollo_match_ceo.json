@@ -1,0 +1,15 @@
+{
+  "person": {
+    "id": "64a1-ceo",
+    "first_name": "Dana",
+    "last_name": "Lee",
+    "name": "Dana Lee",
+    "title": "Co-Founder & CEO",
+    "seniority": "founder",
+    "email": "dana@acme.com",
+    "email_status": "verified",
+    "linkedin_url": "http://www.linkedin.com/in/danalee",
+    "twitter_url": "https://twitter.com/danalee",
+    "organization": {"name": "Acme", "primary_domain": "acme.com"}
+  }
+}

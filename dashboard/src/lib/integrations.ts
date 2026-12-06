@@ -35,11 +35,15 @@ export const KEY_SECTIONS: KeySection[] = [
     id: "contacts",
     title: "Contact finding & verification",
     description:
-      "Finds a decision-maker's email for leads scored 6 or more, then verifies it. Used by every source that finds a company website.",
+      "Finds a decision-maker's email for leads scored 6 or more, then verifies it. Finders are tried in order (Hunter, Apollo, Prospeo); each one is used once its key is saved.",
     fields: [
-      field("hunter_api_key", "Hunter.io API key"),
-      field("prospeo_api_key", "Prospeo API key"),
-      field("apollo_api_key", "Apollo API key", "Use a master API key: sequences need it."),
+      field("hunter_api_key", "Hunter.io API key", "Tried first."),
+      field(
+        "apollo_api_key",
+        "Apollo API key",
+        "Tried second. Use a master API key: sequences need it. People search is free; each email revealed costs a credit.",
+      ),
+      field("prospeo_api_key", "Prospeo API key", "Tried last, for people named in the signal (e.g. a founder)."),
       field("millionverifier_api_key", "MillionVerifier API key", "Without it, found emails stay unverified."),
     ],
   },

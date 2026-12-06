@@ -1,0 +1,8 @@
+{
+  "total_entries": 3,
+  "people": [
+    {"id": "64a1-eng", "first_name": "Sam", "last_name_obfuscated": "Ro***s", "title": "Senior Engineer", "has_email": true, "organization": {"name": "Acme"}},
+    {"id": "64a1-ceo", "first_name": "Dana", "last_name_obfuscated": "Le***e", "title": "Co-Founder & CEO", "has_email": true, "organization": {"name": "Acme"}},
+    {"id": "64a1-noemail", "first_name": "Kim", "last_name_obfuscated": "Pa***k", "title": "Founder", "has_email": false, "organization": {"name": "Acme"}}
+  ]
+}

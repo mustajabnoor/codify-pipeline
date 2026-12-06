@@ -1,0 +1,13 @@
+{
+  "person": {
+    "id": "64a1-eng",
+    "first_name": "Sam",
+    "last_name": "Rogers",
+    "title": "Senior Engineer",
+    "seniority": "senior",
+    "email": "sam@acme.com",
+    "email_status": "verified",
+    "linkedin_url": null,
+    "organization": {"name": "Acme", "primary_domain": "acme.com"}
+  }
+}

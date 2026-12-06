@@ -94,7 +94,7 @@ def make_enricher(
 ) -> Enricher:
     transport = httpx.MockTransport(apis)
     return Enricher(
-        Hunter(HUNTER_KEY, transport),
+        [Hunter(HUNTER_KEY, transport)],
         MillionVerifier(MV_KEY, transport) if verifier else None,
         is_blocked=lambda email: email in blocked,
         report_error=errors or Errors(),
@@ -264,7 +264,7 @@ def test_server_error_is_recorded_without_the_key(monkeypatch: pytest.MonkeyPatc
 
     transport = httpx.MockTransport(handler)
     enrich = Enricher(
-        Hunter(HUNTER_KEY, transport),
+        [Hunter(HUNTER_KEY, transport)],
         MillionVerifier(MV_KEY, transport),
         is_blocked=lambda _: False,
         report_error=errors,

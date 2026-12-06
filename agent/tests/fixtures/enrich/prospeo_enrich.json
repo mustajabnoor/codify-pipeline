@@ -1,0 +1,14 @@
+{
+  "error": false,
+  "free_enrichment": false,
+  "person": {
+    "person_id": "aa1b2c",
+    "first_name": "Priya",
+    "last_name": "Shah",
+    "full_name": "Priya Shah",
+    "current_job_title": "Founder",
+    "linkedin_url": "https://www.linkedin.com/in/priyashah",
+    "email": {"status": "VERIFIED", "revealed": true, "email": "priya@acme.com"}
+  },
+  "company": {"name": "Acme", "website": "https://acme.com"}
+}

@@ -35,8 +35,8 @@ create table public.integration_keys (
 insert into public.integration_keys (key) values
   ('anthropic_api_key'),
   ('hunter_api_key'),
-  ('prospeo_api_key'),
   ('apollo_api_key'),
+  ('prospeo_api_key'),
   ('millionverifier_api_key'),
   ('apify_token'),
   ('reddit_client_id'),
