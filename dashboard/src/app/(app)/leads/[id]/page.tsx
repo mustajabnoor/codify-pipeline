@@ -18,10 +18,12 @@ import {
 } from "@/lib/labels";
 import { getLead, type LeadDetail } from "@/lib/leads/detail";
 import { enrichmentSummary, signalFacts } from "@/lib/leads/signals";
-import { draftBody, pickRecipient, sendConfirmed } from "@/lib/outreach";
+import { matchFilter, parseEntry, targetLabel } from "@/lib/dnc";
+import { draftBody, emailDomain, pickRecipient, sendConfirmed } from "@/lib/outreach";
 import { getSender } from "@/lib/sender";
 import { createClient } from "@/lib/supabase/server";
 
+import { DncCard, type ListedEntry } from "./dnc-card";
 import { LeadDetailsForm } from "./lead-details-form";
 import { LeadReview, type ReviewDraft, type SendSetup } from "./lead-review";
 
@@ -46,6 +48,7 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
   const supabase = await createClient();
   const [lead, sender] = await Promise.all([getLead(supabase, id), getSender(supabase)]);
   if (!lead) notFound();
+  const dnc = await doNotContact(supabase, lead);
 
   const latest = lead.outreach[0];
   const draft: ReviewDraft | null = latest
@@ -78,7 +81,7 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
           provider: sender.kind,
           from: sender.ready ? sender.from : null,
           sequenceName: sender.ready && sender.kind === "apollo" ? sender.sequenceName : null,
-          notReady: sender.ready ? null : sender.reason,
+          notReady: (recipient && dnc.blocks(recipient.email!)) ?? (sender.ready ? null : sender.reason),
           to: recipient && { name: recipient.full_name, email: recipient.email!, status: recipient.email_status },
         }
       : null;
@@ -115,6 +118,7 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
         </div>
         <div className="space-y-4">
           <Contacts contacts={lead.contacts} />
+          <DncCard leadId={lead.id} listed={dnc.listed} options={dnc.options} />
           <LeadDetailsForm
             leadId={lead.id}
             initial={{ owner: lead.owner ?? "", followUp: isoToDateInput(lead.next_follow_up_at), notes: lead.notes ?? "" }}
@@ -125,6 +129,61 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
       </div>
     </div>
   );
+}
+
+type Supabase = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * The do-not-contact entries that apply to this lead (its domain, its
+ * contacts' addresses and their domains: the same check as sendEmail), and
+ * what can still be added from here.
+ */
+async function doNotContact(supabase: Supabase, lead: LeadDetail) {
+  const emails = lead.contacts.map((c) => c.email).filter((e): e is string => Boolean(e));
+  const filter = matchFilter(emails, lead.domain ? [lead.domain] : []);
+  let rows: { id: string; email: string | null; domain: string | null; reason: string | null; added_by: string | null }[] =
+    [];
+  if (filter) {
+    const { data, error } = await supabase
+      .from("do_not_contact")
+      .select("id, email, domain, reason, added_by")
+      .or(filter);
+    if (error) throw new Error(`Could not check do-not-contact: ${error.message}`);
+    rows = data;
+  }
+  const listedEmails = new Set(rows.map((r) => r.email).filter(Boolean));
+  const listedDomains = new Set(rows.map((r) => r.domain).filter(Boolean));
+  const listed: ListedEntry[] = rows.map((r) => ({
+    id: r.id,
+    label: [r.email, r.domain].filter(Boolean).join(" / "),
+    reason: r.reason,
+    addedBy: r.added_by,
+  }));
+
+  // One-click adds: the lead's domain and each address, unless already covered.
+  const options: { value: string; label: string }[] = [];
+  const candidates = [...(lead.domain ? [lead.domain] : []), ...new Set(emails.map((e) => e.toLowerCase()))];
+  for (const value of candidates) {
+    const parsed = parseEntry(value);
+    if (!parsed.ok) continue; // e.g. a free email provider's domain
+    const target = parsed.target;
+    const covered =
+      "email" in target
+        ? listedEmails.has(target.email) || listedDomains.has(emailDomain(target.email))
+        : listedDomains.has(target.domain);
+    if (!covered) options.push({ value, label: `Add ${"email" in target ? "" : "domain "}${targetLabel(target)}` });
+  }
+
+  /** Why an address can't be sent to, or null. */
+  function blocks(email: string): string | null {
+    const to = email.trim().toLowerCase();
+    const hit = rows.find(
+      (r) => r.email === to || r.domain === emailDomain(to) || (lead.domain && r.domain === lead.domain),
+    );
+    return hit ? `On do-not-contact: ${[hit.email, hit.domain].filter(Boolean).join(" / ")}.` : null;
+  }
+
+  return { listed, options, blocks };
 }
 
 function ExternalA({ href, children }: { href: string; children: ReactNode }) {

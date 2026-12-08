@@ -175,6 +175,17 @@ To stop follow-ups for one lead, remove or finish the contact in the sequence
 in Apollo. Switching Settings back to **Gmail** affects only the next Send:
 contacts already in a sequence stay there.
 
+## Do not contact
+
+`/do-not-contact` lists the addresses and domains that are never contacted. The agent skips them before saving or enriching a lead, and the Send button refuses them (checked when the page loads and again at send time).
+
+- **Add:** one field takes an address (`jane@acme.com`), a domain (`acme.com`) or a website URL. A domain blocks everyone at it, so email providers like gmail.com are refused as domains: add the person's address instead.
+- **Remove:** after a confirm. The address or domain can then be contacted again.
+- **Logging:** both are logged on the timelines of the leads they apply to.
+- **From lead detail:** the "Do not contact" card adds the lead's domain or a contact's address in one click.
+
+The screen writes `do_not_contact.added_by`: apply `20261212090000_do_not_contact_added_by.sql` before deploying.
+
 ## Supabase Auth settings (dev and prod)
 
 Authentication → URL Configuration:

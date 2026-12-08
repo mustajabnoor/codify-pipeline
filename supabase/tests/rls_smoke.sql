@@ -119,6 +119,14 @@ begin
     null;
   end;
   update public.outreach set provider_contact_id = 'c1' where provider_thread_id = 't1';
+  -- Do-not-contact: add with an author, remove.
+  insert into public.do_not_contact (domain, reason, added_by)
+    values ('optout.example', 'Unsubscribed', 'owner@example.com');
+  insert into public.do_not_contact (email, added_by) values ('gone@example.com', 'owner@example.com');
+  delete from public.do_not_contact where email = 'gone@example.com';
+  if (select count(*) from public.do_not_contact where added_by = 'owner@example.com') <> 1 then
+    raise exception 'team member should add and remove do-not-contact entries';
+  end if;
 end;
 $$;
 reset role;
@@ -137,6 +145,11 @@ begin
   if (select count(*) from public.source_platforms) <> 0 or (select count(*) from public.app_settings) <> 0 then
     raise exception 'non-member must not see source platforms or settings';
   end if;
+  if (select count(*) from public.do_not_contact) <> 0 then
+    raise exception 'non-member must not see do-not-contact entries';
+  end if;
+  -- RLS hides the row, so this deletes nothing (checked in 6).
+  delete from public.do_not_contact;
   -- RLS hides the row, so this changes nothing (checked in 6).
   update public.app_settings set ai_enabled = false, email_sender = 'gmail';
   begin
@@ -170,6 +183,9 @@ begin
   if not (select ai_enabled from public.app_settings)
      or (select email_sender from public.app_settings) <> 'apollo' then
     raise exception 'non-member update of app_settings must not apply';
+  end if;
+  if not exists (select 1 from public.do_not_contact where domain = 'optout.example') then
+    raise exception 'non-member delete of do_not_contact must not apply';
   end if;
   if (select updated_by from public.source_platforms where key = 'remoteok') <> 'owner@example.com' then
     raise exception 'source_platforms.updated_by not saved';
