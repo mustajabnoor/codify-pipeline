@@ -48,14 +48,14 @@ isOneToOne: false
                   ]
                 },"app_settings": {
                   Row: {
-                    "ai_enabled": boolean,"created_at": string,"id": boolean,"updated_at": string,"updated_by": string | null
+                    "ai_enabled": boolean,"apollo_email_account": string | null,"apollo_email_account_id": string | null,"apollo_sequence_id": string | null,"apollo_sequence_name": string | null,"created_at": string,"email_sender": string,"id": boolean,"updated_at": string,"updated_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_enabled"?: boolean,"created_at"?: string,"id"?: boolean,"updated_at"?: string,"updated_by"?: string | null
+                    "ai_enabled"?: boolean,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Update: {
-                    "ai_enabled"?: boolean,"created_at"?: string,"id"?: boolean,"updated_at"?: string,"updated_by"?: string | null
+                    "ai_enabled"?: boolean,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     
@@ -122,14 +122,14 @@ isOneToOne: false
                   ]
                 },"outreach": {
                   Row: {
-                    "channel": Database["public"]['Enums']["channel"],"contact_id": string | null,"created_at": string,"draft_body": string | null,"final_body": string | null,"id": string,"lead_id": string,"provider_message_id": string | null,"provider_thread_id": string | null,"replied_at": string | null,"reply_category": Database["public"]['Enums']["reply_category"] | null,"reply_text": string | null,"sent_at": string | null,"sent_from": string | null,"sent_to": string | null,"sent_via": string | null,"status": Database["public"]['Enums']["outreach_status"],"subject": string | null,"updated_at": string
+                    "channel": Database["public"]['Enums']["channel"],"contact_id": string | null,"created_at": string,"draft_body": string | null,"final_body": string | null,"id": string,"lead_id": string,"provider_contact_id": string | null,"provider_message_id": string | null,"provider_thread_id": string | null,"replied_at": string | null,"reply_category": Database["public"]['Enums']["reply_category"] | null,"reply_text": string | null,"sent_at": string | null,"sent_from": string | null,"sent_to": string | null,"sent_via": string | null,"status": Database["public"]['Enums']["outreach_status"],"subject": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "channel": Database["public"]['Enums']["channel"],"contact_id"?: string | null,"created_at"?: string,"draft_body"?: string | null,"final_body"?: string | null,"id"?: string,"lead_id": string,"provider_message_id"?: string | null,"provider_thread_id"?: string | null,"replied_at"?: string | null,"reply_category"?: Database["public"]['Enums']["reply_category"] | null,"reply_text"?: string | null,"sent_at"?: string | null,"sent_from"?: string | null,"sent_to"?: string | null,"sent_via"?: string | null,"status"?: Database["public"]['Enums']["outreach_status"],"subject"?: string | null,"updated_at"?: string
+                    "channel": Database["public"]['Enums']["channel"],"contact_id"?: string | null,"created_at"?: string,"draft_body"?: string | null,"final_body"?: string | null,"id"?: string,"lead_id": string,"provider_contact_id"?: string | null,"provider_message_id"?: string | null,"provider_thread_id"?: string | null,"replied_at"?: string | null,"reply_category"?: Database["public"]['Enums']["reply_category"] | null,"reply_text"?: string | null,"sent_at"?: string | null,"sent_from"?: string | null,"sent_to"?: string | null,"sent_via"?: string | null,"status"?: Database["public"]['Enums']["outreach_status"],"subject"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "channel"?: Database["public"]['Enums']["channel"],"contact_id"?: string | null,"created_at"?: string,"draft_body"?: string | null,"final_body"?: string | null,"id"?: string,"lead_id"?: string,"provider_message_id"?: string | null,"provider_thread_id"?: string | null,"replied_at"?: string | null,"reply_category"?: Database["public"]['Enums']["reply_category"] | null,"reply_text"?: string | null,"sent_at"?: string | null,"sent_from"?: string | null,"sent_to"?: string | null,"sent_via"?: string | null,"status"?: Database["public"]['Enums']["outreach_status"],"subject"?: string | null,"updated_at"?: string
+                    "channel"?: Database["public"]['Enums']["channel"],"contact_id"?: string | null,"created_at"?: string,"draft_body"?: string | null,"final_body"?: string | null,"id"?: string,"lead_id"?: string,"provider_contact_id"?: string | null,"provider_message_id"?: string | null,"provider_thread_id"?: string | null,"replied_at"?: string | null,"reply_category"?: Database["public"]['Enums']["reply_category"] | null,"reply_text"?: string | null,"sent_at"?: string | null,"sent_from"?: string | null,"sent_to"?: string | null,"sent_via"?: string | null,"status"?: Database["public"]['Enums']["outreach_status"],"subject"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {

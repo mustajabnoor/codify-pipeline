@@ -8,7 +8,7 @@ Read this file fully at the start of every session. It holds every product and t
 
 An agent runs on a schedule, watches the web for **buying signals** (someone who needs a developer *right now*), turns each signal into a qualified lead with business + contact details, scores it with AI, drafts a personalized outreach message, and stores everything in one database. A dashboard at **https://pipeline.codify-labs.com** lets the team review, approve and track leads from desktop or phone.
 
-**Nothing is ever sent to a lead automatically.** Humans approve every outreach, and an email goes out only when a team member presses Send on it in the dashboard.
+**Nothing is ever sent to a lead automatically.** Humans approve every outreach, and an email goes out only when a team member presses Send on it in the dashboard (with Apollo as sender, that click enrolls the contact in a sequence, which then sends its steps on its own schedule).
 
 ### Services Codify Labs sells (used for scoring and messaging)
 - MVP / web and mobile app development (incl. Bubble.io — 5+ yrs, Stripe Connect marketplaces)
@@ -32,7 +32,7 @@ An agent runs on a schedule, watches the web for **buying signals** (someone who
 | Dashboard | **Next.js (App Router) + TypeScript + Tailwind + shadcn/ui**, hosted on **Vercel** at `pipeline.codify-labs.com`; npm, Node 22, exact versions pinned |
 | Scheduling | **GitHub Actions** cron workflows (one workflow per source) |
 | Alerts | **Slack** — daily summary + run alerts via an Incoming Webhook (phase 2); `/run <source>` slash command via a dashboard API route that triggers the source's GitHub workflow (phase 3) |
-| Email sending | **Send button** on lead detail (approved drafts only, human click) through the **Gmail API** from `hello@codifylabs.org` (4.4); Apollo sequences as a second sender next. Instantly/Smartlead dropped |
+| Email sending | **Send button** on lead detail (approved drafts only, human click), with the sender chosen on the dashboard's Settings page: the **Gmail API** from `hello@codifylabs.org` (sends at once) or an **Apollo sequence** (enrolls the contact). Instantly/Smartlead dropped |
 
 ## 3. Repository layout
 
@@ -158,13 +158,13 @@ Write schema as SQL migrations in `/supabase/migrations` (named `YYYYMMDDHHMMSS_
 - `leads` — company_name, domain (unique where not null), website, industry, country, city, company_size, description, tech_stack text[], funding_amount numeric, funding_round, funding_date, pain_point, service_fit service[], fit_score int (1–10), score_reason, best_channel, status lead_status default 'new', owner (free text, optional — single user for now), first_source lead_source, last_contacted_at, next_follow_up_at, notes
 - `signals` — lead_id → leads, source lead_source, source_url (unique), signal_type, title, raw_text, detected_at, metadata jsonb. One lead has many signals.
 - `contacts` — lead_id → leads, full_name, role, email, email_status, phone, whatsapp, linkedin_url, x_url, other_url, is_primary bool, found_via
-- `outreach` — lead_id, contact_id, channel, subject, draft_body, final_body, status (draft/approved/sent/replied/bounced), sent_at, replied_at, reply_text, reply_category (interested/not_now/unsubscribe/wrong_person/other); sent_via (gmail/apollo), sent_from, sent_to, provider_message_id, provider_thread_id (written by the dashboard's Send button)
+- `outreach` — lead_id, contact_id, channel, subject, draft_body, final_body, status (draft/approved/sent/replied/bounced), sent_at, replied_at, reply_text, reply_category (interested/not_now/unsubscribe/wrong_person/other); sent_via (gmail/apollo), sent_from, sent_to, provider_message_id, provider_thread_id (Gmail), provider_contact_id (Apollo) (written by the dashboard's Send button)
 - `activities` — lead_id, type, note, actor, created_at (timeline/audit for each lead)
 - `source_configs` — source, name, config jsonb (keywords, subreddits, cities, categories…), schedule text, enabled bool, last_run_at
 - `agent_runs` — source (text: lead sources plus non-collector jobs like `fixture`), started_at, finished_at, status run_status, items_seen, leads_new, leads_updated, leads_skipped, errors jsonb, tokens_used, cost_estimate
 - `do_not_contact` — email, domain, reason, created_at
 - `source_platforms` — key (PK, e.g. `remoteok`), source, name, available, enabled, needs_ai, sort_order, last_run_at, last_run_status, last_run_items, last_run_leads_new, last_run_error, updated_by. Team members may only update `enabled` / `updated_by` (column grants); the agent writes the run fields.
-- `app_settings` — one row (`id = true`): ai_enabled, updated_by. Team members may only update `ai_enabled` / `updated_by`.
+- `app_settings` — one row (`id = true`): ai_enabled, email_sender (`gmail` / `apollo`), apollo_sequence_id, apollo_sequence_name, apollo_email_account_id, apollo_email_account, updated_by. Team members may only update those (column grants); Apollo can be the sender only with a sequence and mailbox set (check constraint).
 - `leads.source_platform` and `signals.platform` reference `source_platforms(key)`.
 
 **Views** (for the dashboard)
@@ -185,6 +185,7 @@ Screens:
 6. **Sources** — edit `source_configs` (keywords, cities, subreddits), enable/disable, "Run now".
 7. **Agent health** — last run per source, status, leads found, errors, token cost.
 8. **Do-not-contact** — add/remove entries.
+9. **Settings** — the Send button's sender: Gmail or an Apollo sequence (sequence + mailbox).
 
 Implementation (`dashboard/`, details in `dashboard/README.md`):
 - Next.js 16 with **Cache Components** on (it becomes the default in the next major). Pages render a static frame and stream user data behind `<Suspense>`; never read cookies or the session at the top of a layout. Next's bundled docs (`node_modules/next/dist/docs/`) are the reference; this version differs from older Next.js.
@@ -193,19 +194,21 @@ Implementation (`dashboard/`, details in `dashboard/README.md`):
 - Changes go through Server Actions that write an `activities` row with `actor` = the user's email.
 - Leads list (`src/app/(app)/leads/`): filters live in the URL (`src/lib/leads/filters.ts`) and one query builder serves the list and the export (`src/lib/leads/query.ts`). Bulk approve/reject only changes leads still in `new` / `reviewing` (others count as skipped); approving also sets the lead's `draft` outreach to `approved`. Nothing is sent.
 - Lead detail (`/leads/[id]`): approving (any status) also approves the lead's draft, saving unsaved edits first; the status menu sets any status. Draft edits go to `outreach.final_body` (`draft_body` keeps the AI's original); the sign-off with the opt-out line is shown read-only and always re-appended by code (`src/lib/outreach.ts` mirrors `SIGN_OFF`, and a test checks they match). Only `draft` / `approved` outreach can be edited. Follow-up dates are picked as a day and stored as 09:00 Asia/Karachi.
-- Send (`sendEmail` in `src/app/(app)/leads/[id]/actions.ts`, Gmail client `src/lib/gmail.ts`): approved **email** drafts only, after a confirm panel showing From / To / Subject.
+- Send (`sendEmail` in `src/app/(app)/leads/[id]/actions.ts`; sender from `getSender` in `src/lib/sender.ts`; clients `src/lib/gmail.ts`, `src/lib/apollo.ts`): approved **email** drafts only, after a confirm panel showing Via / From / To / Subject.
   - The recipient is the draft's contact, else the primary contact with an email (`pickRecipient`). Valid and catch-all addresses send; risky and unverified need "Send anyway"; invalid is blocked (`sendCheck` in `src/lib/outreach.ts`).
   - `do_not_contact` is checked again by email, email domain and lead domain right before sending.
-  - The draft is claimed `approved → sent` before Gmail is called (no double sends). A refused send reverts it to `approved`; a send Gmail may have done without confirming (timeout, 5xx) stays `sent` with no `provider_message_id`, and the page says to check the Sent folder. No retries.
-  - The email is plain text with `List-Unsubscribe` and exactly one sign-off with the opt-out line. `outreach` keeps `sent_via`, `sent_from`, `sent_to`, `provider_message_id`, `provider_thread_id` (for reply import). The lead moves to `contacted` if it was new / reviewing / approved, `last_contacted_at` is set, and the timeline records `email_sent` (or `email_failed` / `email_unconfirmed` / `email_blocked`).
-  - Settings: server-only `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER`, `GMAIL_SENDER_NAME`, in Vercel **Production only** (previews can't send). Without them the button is disabled. Setup (Workspace OAuth app "Internal", scopes `gmail.send` + `gmail.readonly`, refresh token from the OAuth Playground): `dashboard/README.md`.
+  - The draft is claimed `approved → sent` before the provider is called (no double sends). A refused send reverts it to `approved`; one the provider may have done without confirming (timeout, 5xx; `SendError.maybeSent` in `src/lib/sending.ts`) stays `sent` without a provider id (`sendConfirmed`), and the page says to check Gmail's Sent folder or the sequence in Apollo. No retries.
+  - **Apollo sequence** ("Add to sequence"): `POST /contacts` with `run_dedupe` puts the subject and the body (with sign-off) into the contact custom fields **Codify subject** / **Codify body** (created by the Settings page's first save), then `add_contact_ids` enrolls the contact in the chosen sequence from the chosen mailbox (`sequence_unverified_email=true`; other skips, e.g. active in another sequence, are reported as not sent). Step 1 of that sequence is an automatic email made of those two variables, set up by hand in Apollo; Apollo sends it and the follow-ups on its schedule. 0 credits. Line breaks in the body haven't been checked live yet.
+  - Gmail's email is plain text with `List-Unsubscribe` and exactly one sign-off with the opt-out line. `outreach` keeps `sent_via`, `sent_from`, `sent_to` and the provider ids (Gmail message + thread for reply import; Apollo contact). The lead moves to `contacted` if it was new / reviewing / approved, `last_contacted_at` is set, and the timeline records `email_sent` / `email_sequenced` (or `email_failed` / `email_unconfirmed` / `email_blocked`).
+  - Env: server-only `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER`, `GMAIL_SENDER_NAME` (Gmail) and `APOLLO_API_KEY` (Apollo; a separate scoped key), in Vercel **Production only** (previews can't send). Without the chosen sender's settings the button is disabled and says why. Setup for both: `dashboard/README.md`.
+- Settings (`/settings`, `src/app/(app)/settings/`): the sender (Gmail or Apollo sequence) and, for Apollo, the sequence and mailbox, listed live from Apollo. Saving checks they still exist, creates the two custom fields the first time and records `updated_by`. Applies to the next Send.
 - Today (`/`): new leads and 8+ leads today come from `v_daily_stats` for today's Karachi date; follow-ups due from `v_followups_due`; "replies waiting" counts leads in status `replied` (until reply import in Phase 5). Top new leads = the 10 best-scored `new` leads from the last 24h.
 - Sources (`/sources`, `src/app/(app)/sources/`): the Claude API switch (with how many leads wait to be scored), then each source's platforms with an on/off switch, last run time, status, counts and error. Planned platforms show "Not available" with a locked switch; funding platforms show "Paused: needs Claude" while AI is off. Switches apply from the next scheduled run. "Run now" and config editing come later.
 - Leads list, lead detail and export show the platform ("Job posting via RemoteOK").
 - Agent health (`/health`): runs from the last 7 days per source (enabled sources always listed; `fixture` hidden), last run's counts, tokens, cost and errors, and the same "no run in 26h" warning as the Slack summary (a week for weekly sources: `MISSED_AFTER_HOURS_BY_SOURCE` in `src/lib/health.ts` mirrors `MISSED_AFTER_BY_SOURCE` in `agent/summary.py`). Sources with every platform off, or paused while AI is off, aren't flagged (`expectedSources` in `src/lib/platforms.ts` mirrors `expected_sources` in `agent/core/db.py`).
 - Export (`/leads/export?format=xlsx|csv&<filters>`): all matching leads up to 5,000, one row per lead with the primary contact and the latest draft (edited `final_body` if any, else `draft_body`). CSV neutralises cells that spreadsheets would run as formulas. `.xlsx` uses exceljs (its old `uuid` is overridden in `package.json`).
 - `src/lib/database.types.ts` is generated from the migrations (`npm run gen:types`); CI fails when it's stale.
-- Hosting: Vercel project in the owner's own Vercel account (not the client account linked to the same GitHub login), root directory `dashboard`, deploying `main` to production. Env vars: Production = pipeline-prod URL + anon key + `GMAIL_*`; Preview = pipeline-dev (no `GMAIL_*`). pipeline-prod Supabase Auth: Site URL `https://pipeline.codify-labs.com`, redirect URL `https://pipeline.codify-labs.com/**`; users added in Auth → Users and `team_members`.
+- Hosting: Vercel project in the owner's own Vercel account (not the client account linked to the same GitHub login), root directory `dashboard`, deploying `main` to production. Env vars: Production = pipeline-prod URL + anon key + `GMAIL_*` + `APOLLO_API_KEY`; Preview = pipeline-dev (no sending settings). pipeline-prod Supabase Auth: Site URL `https://pipeline.codify-labs.com`, redirect URL `https://pipeline.codify-labs.com/**`; users added in Auth → Users and `team_members`.
 - shadcn/ui components are in `src/components/ui` (new-york style). The shadcn registry (ui.shadcn.com) is blocked in Claude Code cloud sessions, so components there are copied from the shadcn GitHub repo.
 
 ## 9. Scheduling (GitHub Actions)
@@ -238,7 +241,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 ANTHROPIC_API_KEY=
 APIFY_TOKEN=
 HUNTER_API_KEY=
-APOLLO_API_KEY=
+APOLLO_API_KEY=                   # agent; also the dashboard (server only) when Apollo sequences send
 PROSPEO_API_KEY=
 MILLIONVERIFIER_API_KEY=
 GOOGLE_PAGESPEED_API_KEY=
@@ -263,7 +266,7 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
 
 ## 11. Guardrails (non-negotiable)
 
-- **Never send outreach automatically.** The agent only drafts and never sends. An email goes out only when a team member presses Send on an approved draft in the dashboard and confirms it; no schedule, bulk action or retry sends anything. Do-not-contact is checked again at send time.
+- **Never send outreach automatically.** The agent only drafts and never sends. An email goes out only when a team member presses Send on an approved draft in the dashboard and confirms it; no schedule, bulk action or retry in our code sends anything. With Apollo as sender, that click enrolls the contact in the chosen sequence, and Apollo then sends step 1 and the sequence's follow-ups on its own schedule until the contact replies or is removed in Apollo (a deliberate choice, 2026-12-08). Do-not-contact is checked again at send time.
 - **Never scrape LinkedIn** directly or log into any site with personal credentials. Use official APIs, RSS, Apify actors, or search APIs.
 - Respect each API's rate limits and terms; add backoff and retries.
 - Always honor `do_not_contact`; every outreach draft must allow an opt-out line.
@@ -292,7 +295,7 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
   - **Paused on 2026-12-06** (Product launches, Google Maps, Tech-stack, Agency partners) to add Apollo + Prospeo and sending from the dashboard:
   - 4.2 Apollo + Prospeo as contact finders next to Hunter (done; built from the providers' API docs and tested with fixtures, not yet checked live: do a `--dry-run --enrich` run once `APOLLO_API_KEY` / `PROSPEO_API_KEY` are set)
   - 4.3 Apollo + Prospeo as lead sources: database search, weekly (done; migrations `20261208090000_database_search_enum.sql` and `20261208090100_database_search.sql` must be applied to dev and prod before the code runs. Built from the providers' API docs and tested with fixtures, not yet checked live: the default searches' Prospeo location / technology names and Apollo technology uids may need adjusting after a first manual dry run with keys)
-  - 4.4 Send button on lead detail (approved drafts only, human click): Gmail (done; migration `20261209090000_outreach_sending.sql` must be applied to dev and prod first. Tested with mocked Gmail answers, not yet sent live: needs the `GMAIL_*` settings in Vercel Production, see `dashboard/README.md`), then Apollo sequences with a dashboard setting choosing the sender. Replaces the Instantly/Smartlead export planned for Phase 5.
+  - 4.4 Send button on lead detail (approved drafts only, human click), replacing the Instantly/Smartlead export planned for Phase 5: Gmail (done; migration `20261209090000_outreach_sending.sql`) and Apollo sequences with the Settings page choosing the sender (done; migration `20261210090000_email_sender.sql`). Apply both migrations to dev and prod first. Tested with mocked Gmail / Apollo answers, not yet sent live: needs the `GMAIL_*` / `APOLLO_API_KEY` settings in Vercel Production and the Apollo sequence set up, see `dashboard/README.md`.
 - **Phase 5 — Outreach:** reply import from Gmail (by `provider_thread_id`) + AI reply categorization, follow-up reminders, source performance view.
 
 ## 13. How Claude should work in this repo

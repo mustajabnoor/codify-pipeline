@@ -4,7 +4,17 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { EmailStatus } from "./labels";
-import { draftBody, emailDomain, pickRecipient, sendCheck, SIGN_OFF, withSignOff, wordCount } from "./outreach";
+import {
+  draftBody,
+  emailDomain,
+  isSendableAddress,
+  pickRecipient,
+  sendCheck,
+  sendConfirmed,
+  SIGN_OFF,
+  withSignOff,
+  wordCount,
+} from "./outreach";
 
 describe("sign-off", () => {
   it("matches the agent's SIGN_OFF", () => {
@@ -66,4 +76,24 @@ describe("sending", () => {
   it("takes the domain of an address", () => {
     expect(emailDomain(" Dana@Acme.COM ")).toBe("acme.com");
   });
+});
+
+it("knows when a provider confirmed a send", () => {
+  const row = (sent_via: string | null, message: string | null, contact: string | null) => ({
+    sent_via,
+    provider_message_id: message,
+    provider_contact_id: contact,
+  });
+  expect(sendConfirmed(row("gmail", "m1", null))).toBe(true);
+  expect(sendConfirmed(row("gmail", null, null))).toBe(false);
+  expect(sendConfirmed(row("apollo", null, "c1"))).toBe(true);
+  expect(sendConfirmed(row("apollo", null, null))).toBe(false);
+  expect(sendConfirmed(row(null, null, null))).toBe(true);
+});
+
+it("accepts only plain addresses", () => {
+  expect(isSendableAddress("dana.o'neil+x@acme.co.uk")).toBe(true);
+  for (const bad of ["Dana <dana@acme.com>", "a@b.com,c@d.com", "a b@c.com", "a@b", "a@b.com)"]) {
+    expect(isSendableAddress(bad)).toBe(false);
+  }
 });
