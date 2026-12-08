@@ -186,6 +186,16 @@ contacts already in a sequence stay there.
 
 The screen writes `do_not_contact.added_by`: apply `20261212090000_do_not_contact_added_by.sql` before deploying.
 
+## Funnel and sources
+
+`/performance` ("Funnel" in the nav) shows which sources turn into meetings and wins, from the `v_source_performance` view:
+
+- **Funnel:** all leads, Found → Approved → Contacted → Replied → Meeting → Won, with each step's share of the step before.
+- **Meetings by source:** sources with at least one meeting, most first, with their wins.
+- **By source:** every source with its count at each stage, reply rate and win rate (both over leads contacted), and an All sources row.
+
+Stages add up (a lead at Meeting also counts as approved, contacted and replied) and follow each lead's current status. The charts are plain CSS bars; there's no chart library.
+
 ## Supabase Auth settings (dev and prod)
 
 Authentication → URL Configuration:

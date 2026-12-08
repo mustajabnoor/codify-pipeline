@@ -30,6 +30,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-chart-bar: var(--chart-bar);
 }
 
 :root {
@@ -52,6 +53,8 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
+  /* Chart bars: one blue, checked for contrast against the card in each mode. */
+  --chart-bar: #257de0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -74,6 +77,7 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
+    --chart-bar: #338ced;
   }
 }
 
