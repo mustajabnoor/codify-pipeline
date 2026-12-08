@@ -28,6 +28,8 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       # Optional: without them leads are saved with no contact / unverified email.
+      APOLLO_API_KEY: ${{ secrets.APOLLO_API_KEY }}
+      PROSPEO_API_KEY: ${{ secrets.PROSPEO_API_KEY }}
       HUNTER_API_KEY: ${{ secrets.HUNTER_API_KEY }}
       MILLIONVERIFIER_API_KEY: ${{ secrets.MILLIONVERIFIER_API_KEY }}
     steps:

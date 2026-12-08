@@ -1,0 +1,55 @@
+{
+  "error": false,
+  "free": false,
+  "results": [
+    {
+      "person": {
+        "person_id": "aaaa00000000000000000001",
+        "first_name": "Sam",
+        "last_name": "Ortiz",
+        "full_name": "Sam Ortiz",
+        "linkedin_url": "https://www.linkedin.com/in/sam-ortiz-example",
+        "current_job_title": "Head of Engineering",
+        "job_history": [
+          {"title": "Head of Engineering", "company_name": "Acme", "current": true, "seniority": "Head", "departments": ["Engineering"], "company_id": "cccc00000000000000000001"}
+        ],
+        "mobile": {"status": "UNAVAILABLE", "revealed": false},
+        "email": {"status": "VERIFIED", "revealed": false}
+      },
+      "company": {"company_id": "cccc00000000000000000001", "name": "Acme", "website": "https://acme.com", "domain": "acme.com"}
+    },
+    {
+      "person": {
+        "person_id": "aaaa00000000000000000002",
+        "first_name": "Dana",
+        "last_name": "Lee",
+        "full_name": "Dana Lee",
+        "linkedin_url": "https://www.linkedin.com/in/dana-lee-example",
+        "current_job_title": "Co-Founder & CEO",
+        "job_history": [
+          {"title": "Co-Founder & CEO", "company_name": "Acme", "current": true, "seniority": "C-Suite", "departments": ["Founder", "Chief Executive"], "company_id": "cccc00000000000000000001"}
+        ],
+        "mobile": {"status": "VERIFIED", "revealed": false},
+        "email": {"status": "VERIFIED", "revealed": false}
+      },
+      "company": {"company_id": "cccc00000000000000000001", "name": "Acme", "website": "https://acme.com", "domain": "acme.com"}
+    },
+    {
+      "person": {
+        "person_id": "aaaa00000000000000000003",
+        "first_name": "Kim",
+        "last_name": "Chen",
+        "full_name": "Kim Chen",
+        "linkedin_url": null,
+        "current_job_title": "Chief Operating Officer",
+        "job_history": [
+          {"title": "Chief Operating Officer", "company_name": "Acme", "current": true, "seniority": "C-Suite", "departments": ["Operations"], "company_id": "cccc00000000000000000001"}
+        ],
+        "mobile": {"status": "UNAVAILABLE", "revealed": false},
+        "email": {"status": "UNAVAILABLE", "revealed": false}
+      },
+      "company": {"company_id": "cccc00000000000000000001", "name": "Acme", "website": "https://acme.com", "domain": "acme.com"}
+    }
+  ],
+  "pagination": {"current_page": 1, "per_page": 25, "total_page": 1, "total_count": 3}
+}

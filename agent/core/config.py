@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     apify_token: SecretStr | None = None
     hunter_api_key: SecretStr | None = None
     apollo_api_key: SecretStr | None = None
+    prospeo_api_key: SecretStr | None = None
     millionverifier_api_key: SecretStr | None = None
     google_pagespeed_api_key: SecretStr | None = None
     google_places_api_key: SecretStr | None = None

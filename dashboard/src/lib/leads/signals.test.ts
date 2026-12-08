@@ -38,10 +38,34 @@ describe("enrichmentSummary", () => {
       }),
     ).toBe("Contact found by name (Hunter); verified a@x.com: catch_all.");
     expect(enrichmentSummary({ enrichment: { method: "domain_search", found: false } })).toBe(
-      "No contact found by domain (Hunter).",
+      "No contact found (Hunter).",
     );
     expect(enrichmentSummary({ enrichment: { error: "Hunter returned HTTP 429" } })).toBe(
       "Contact search failed: Hunter returned HTTP 429",
     );
+  });
+
+  it("names the provider and the ones asked before it", () => {
+    const attempts = [
+      { provider: "apollo", method: "domain_search", found: false },
+      { provider: "prospeo", error: "Prospeo returned HTTP 400: INSUFFICIENT_CREDITS" },
+      { provider: "hunter", method: "domain_search", found: true },
+    ];
+    expect(
+      enrichmentSummary({
+        enrichment: { provider: "hunter", method: "domain_search", found: true, verified: { "a@x.com": "ok" }, attempts },
+      }),
+    ).toBe("Contact found by domain (Hunter, after Apollo, Prospeo); verified a@x.com: ok.");
+    expect(
+      enrichmentSummary({
+        enrichment: { provider: "prospeo", method: "domain_search", found: false, verified: {}, attempts: attempts.slice(0, 2) },
+      }),
+    ).toBe("No contact found (Apollo, Prospeo).");
+    expect(
+      enrichmentSummary({ enrichment: { provider: "apollo", method: "email_finder", found: true, verified: {} } }),
+    ).toBe("Contact found by name (Apollo).");
+    expect(
+      enrichmentSummary({ enrichment: { error: "Apollo returned HTTP 401", attempts: [{ provider: "apollo" }, { provider: "hunter" }] } }),
+    ).toBe("Contact search failed (Apollo, Hunter): Apollo returned HTTP 401");
   });
 });
