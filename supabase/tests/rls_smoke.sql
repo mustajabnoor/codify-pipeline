@@ -102,6 +102,23 @@ begin
     raise exception 'team member should be able to switch AI off';
   end if;
   update public.app_settings set ai_enabled = true;
+  -- Sender setting: Apollo needs a sequence and a mailbox first.
+  begin
+    update public.app_settings set email_sender = 'apollo';
+    raise exception 'Apollo without a sequence should have failed';
+  exception when check_violation then
+    null;
+  end;
+  update public.app_settings set email_sender = 'apollo', apollo_sequence_id = 'seq1',
+    apollo_sequence_name = 'Codify first touch', apollo_email_account_id = 'acc1',
+    apollo_email_account = 'hello@example.com', updated_by = 'owner@example.com';
+  begin
+    update public.app_settings set email_sender = 'pigeon';
+    raise exception 'unknown sender should have failed';
+  exception when check_violation then
+    null;
+  end;
+  update public.outreach set provider_contact_id = 'c1' where provider_thread_id = 't1';
 end;
 $$;
 reset role;
@@ -121,7 +138,7 @@ begin
     raise exception 'non-member must not see source platforms or settings';
   end if;
   -- RLS hides the row, so this changes nothing (checked in 6).
-  update public.app_settings set ai_enabled = false;
+  update public.app_settings set ai_enabled = false, email_sender = 'gmail';
   begin
     insert into public.leads (company_name, first_source) values ('Evil', 'social');
     raise exception 'non-member insert should have failed';
@@ -150,7 +167,8 @@ begin
   if (select updated_at <= created_at from public.leads where domain = 'beta.io') then
     raise exception 'updated_at trigger did not fire';
   end if;
-  if not (select ai_enabled from public.app_settings) then
+  if not (select ai_enabled from public.app_settings)
+     or (select email_sender from public.app_settings) <> 'apollo' then
     raise exception 'non-member update of app_settings must not apply';
   end if;
   if (select updated_by from public.source_platforms where key = 'remoteok') <> 'owner@example.com' then

@@ -1,5 +1,8 @@
 import "server-only";
 
+import { isSendableAddress } from "@/lib/outreach";
+import { SendError } from "@/lib/sending";
+
 /**
  * Sending email through the Gmail API with a stored OAuth refresh token
  * (setup in dashboard/README.md, "Sending with Gmail"). Used only by the Send
@@ -36,16 +39,8 @@ export function gmailConfig(env: Record<string, string | undefined> = process.en
   return Object.values(config).every(Boolean) ? (config as GmailConfig) : null;
 }
 
-/** `maybeSent`: Gmail may have sent the email even though no answer came back
- * (timeout, lost connection or server error on the send call itself). */
-export class GmailError extends Error {
-  constructor(
-    message: string,
-    readonly maybeSent = false,
-  ) {
-    super(message);
-  }
-}
+/** A Gmail failure; `maybeSent` as in SendError. */
+export class GmailError extends SendError {}
 
 function headerValue(name: string, value: string): string {
   if (/[\r\n]/.test(value)) throw new GmailError(`The ${name} can't contain line breaks.`);
@@ -63,9 +58,6 @@ function displayName(name: string): string {
   return /[()<>@,;:\\".[\]]/.test(name) ? `"${name.replace(/(["\\])/g, "\\$1")}"` : name;
 }
 
-// Strict on purpose: the address also goes into a PostgREST filter.
-const EMAIL = /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
-
 /**
  * A plain-text email as Gmail's `raw` field: RFC 2822, base64url-encoded.
  * The body is sent as given (it already ends with the sign-off and opt-out
@@ -80,8 +72,8 @@ export function buildMessage(message: {
 }): string {
   const from = headerValue("sender", message.from.trim());
   const to = headerValue("recipient", message.to.trim());
-  if (!EMAIL.test(from)) throw new GmailError("The sender address isn't valid.");
-  if (!EMAIL.test(to)) throw new GmailError("The recipient address isn't valid.");
+  if (!isSendableAddress(from)) throw new GmailError("The sender address isn't valid.");
+  if (!isSendableAddress(to)) throw new GmailError("The recipient address isn't valid.");
   const subject = headerValue("subject", message.subject.trim());
   if (!subject) throw new GmailError("The email needs a subject.");
   const fromName = headerValue("sender name", message.fromName.trim());

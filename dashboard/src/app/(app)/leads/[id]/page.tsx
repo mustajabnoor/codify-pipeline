@@ -8,7 +8,6 @@ import { EmailDot, ScoreBadge, StatusBadge } from "@/components/lead-badges";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireMember } from "@/lib/auth";
-import { gmailConfig } from "@/lib/gmail";
 import {
   EMAIL_STATUS_LABELS,
   formatDate,
@@ -19,7 +18,8 @@ import {
 } from "@/lib/labels";
 import { getLead, type LeadDetail } from "@/lib/leads/detail";
 import { enrichmentSummary, signalFacts } from "@/lib/leads/signals";
-import { draftBody, pickRecipient } from "@/lib/outreach";
+import { draftBody, pickRecipient, sendConfirmed } from "@/lib/outreach";
+import { getSender } from "@/lib/sender";
 import { createClient } from "@/lib/supabase/server";
 
 import { LeadDetailsForm } from "./lead-details-form";
@@ -43,7 +43,8 @@ export default function LeadPage({ params }: PageProps<"/leads/[id]">) {
 async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
   await requireMember();
   const { id } = await params;
-  const lead = await getLead(await createClient(), id);
+  const supabase = await createClient();
+  const [lead, sender] = await Promise.all([getLead(supabase, id), getSender(supabase)]);
   if (!lead) notFound();
 
   const latest = lead.outreach[0];
@@ -60,21 +61,24 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
         sent: latest.sent_at
           ? {
               at: formatDateTime(latest.sent_at),
-              via: latest.sent_via === "gmail" ? "Gmail" : latest.sent_via,
+              via: latest.sent_via === "gmail" || latest.sent_via === "apollo" ? latest.sent_via : null,
               to: latest.sent_to,
-              // Claimed but Gmail never confirmed it (see sendEmail).
-              unconfirmed: latest.sent_via !== null && latest.provider_message_id === null,
+              // Claimed but the provider never confirmed it (see sendEmail).
+              unconfirmed: !sendConfirmed(latest),
             }
           : null,
       }
     : null;
-  // Email drafts can be sent from here once approved (CLAUDE.md §11).
-  const gmail = gmailConfig();
+  // Email drafts can be sent from here once approved (CLAUDE.md §11), with
+  // the sender chosen on the Settings page.
   const recipient = latest?.channel === "email" ? pickRecipient(lead.contacts, latest.contact_id) : null;
   const send: SendSetup | null =
     latest?.channel === "email"
       ? {
-          from: gmail ? `${gmail.senderName} <${gmail.sender}>` : null,
+          provider: sender.kind,
+          from: sender.ready ? sender.from : null,
+          sequenceName: sender.ready && sender.kind === "apollo" ? sender.sequenceName : null,
+          notReady: sender.ready ? null : sender.reason,
           to: recipient && { name: recipient.full_name, email: recipient.email!, status: recipient.email_status },
         }
       : null;

@@ -57,7 +57,33 @@ export function sendCheck(recipient: Pick<Recipient, "email" | "email_status"> |
   }
 }
 
+// Strict on purpose: the address also goes into a PostgREST filter (the
+// do-not-contact check) and an email header.
+const SENDABLE = /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+/** A plain address we can send to: no display name, spaces, commas or line breaks. */
+export function isSendableAddress(email: string): boolean {
+  return SENDABLE.test(email);
+}
+
 /** The domain of an email address, lowercase. */
 export function emailDomain(email: string): string {
   return email.trim().toLowerCase().split("@").pop() ?? "";
+}
+
+export type EmailSender = "gmail" | "apollo";
+
+export const SENDER_LABELS: Record<EmailSender, string> = { gmail: "Gmail", apollo: "Apollo sequence" };
+
+/** Whether the provider confirmed a sent draft: Gmail returns the message id,
+ * Apollo the enrolled contact. A claimed draft without it may or may not have
+ * gone out (see sendEmail). */
+export function sendConfirmed(row: {
+  sent_via: string | null;
+  provider_message_id: string | null;
+  provider_contact_id: string | null;
+}): boolean {
+  if (row.sent_via === "apollo") return row.provider_contact_id !== null;
+  if (row.sent_via === "gmail") return row.provider_message_id !== null;
+  return true; // sent outside the dashboard
 }

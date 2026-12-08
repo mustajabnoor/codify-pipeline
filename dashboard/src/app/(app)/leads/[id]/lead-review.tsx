@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { EMAIL_STATUS_LABELS, type EmailStatus, LEAD_STATUSES, type LeadStatus, STATUS_LABELS } from "@/lib/labels";
-import { DRAFT_MAX_WORDS, SIGN_OFF, sendCheck, wordCount } from "@/lib/outreach";
+import { DRAFT_MAX_WORDS, type EmailSender, SENDER_LABELS, SIGN_OFF, sendCheck, wordCount } from "@/lib/outreach";
 
 import { type ActionResult, saveDraft, sendEmail, setStatus } from "./actions";
 
@@ -24,13 +24,16 @@ export type ReviewDraft = {
   aiBody: string; // the agent's original, sign-off removed
   edited: boolean;
   editable: boolean;
-  sent: { at: string; via: string | null; to: string | null; unconfirmed: boolean } | null;
+  sent: { at: string; via: EmailSender | null; to: string | null; unconfirmed: boolean } | null;
 };
 
-/** For email drafts: who it would go from and to. `from` is null while Gmail
- * isn't set up. */
+/** For email drafts: the sender chosen on the Settings page, and who it would
+ * go from and to. `notReady` says why the sender can't send yet. */
 export type SendSetup = {
+  provider: EmailSender;
   from: string | null;
+  sequenceName: string | null;
+  notReady: string | null;
   to: { name: string | null; email: string; status: EmailStatus } | null;
 };
 
@@ -70,8 +73,10 @@ export function LeadReview({
   // Send: approved email drafts only, always after a confirm step.
   const sendable = Boolean(draft && send && draft.status === "approved" && draft.channel === "email");
   const check = sendCheck(send?.to ? { email: send.to.email, email_status: send.to.status } : null);
-  const sendDisabledReason = !send?.from
-    ? "Gmail isn't set up yet (dashboard/README.md)."
+  const apollo = send?.provider === "apollo";
+  const sendVerb = apollo ? "Add to sequence" : "Send";
+  const sendDisabledReason = send?.notReady
+    ? send.notReady
     : check?.kind === "blocked"
       ? check.reason
       : !subject.trim()
@@ -153,7 +158,7 @@ export function LeadReview({
                       setConfirming(true);
                     }}
                   >
-                    <Send /> {dirty ? "Save & send" : "Send"}
+                    <Send /> {dirty ? `Save & ${sendVerb.toLowerCase()}` : sendVerb}
                   </Button>
                 )}
               </div>
@@ -163,16 +168,27 @@ export function LeadReview({
             )}
             {draft.sent && (
               <p className={draft.sent.unconfirmed ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-                Sent {draft.sent.at}
-                {draft.sent.via && ` via ${draft.sent.via}`}
-                {draft.sent.to && ` to ${draft.sent.to}`}
-                {draft.sent.unconfirmed && " · not confirmed by Gmail: check the Sent folder before sending again"}
+                {draft.sent.via === "apollo" ? "Added to the Apollo sequence" : "Sent"} {draft.sent.at}
+                {draft.sent.via === "gmail" && " via Gmail"}
+                {draft.sent.to && ` · ${draft.sent.to}`}
+                {draft.sent.unconfirmed &&
+                  (draft.sent.via === "apollo"
+                    ? " · not confirmed by Apollo: check the sequence in Apollo before trying again"
+                    : " · not confirmed by Gmail: check the Sent folder before sending again")}
               </p>
             )}
             {confirming && send?.to && send.from && (
-              <div role="alertdialog" aria-label="Send this email?" className="space-y-3 rounded-md border p-3 text-sm">
-                <p className="font-medium">Send this email now?</p>
+              <div role="alertdialog" aria-label={`${sendVerb}?`} className="space-y-3 rounded-md border p-3 text-sm">
+                <p className="font-medium">
+                  {apollo ? "Add this contact to the Apollo sequence?" : "Send this email now?"}
+                </p>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  <dt className="text-muted-foreground">Via</dt>
+                  <dd className="min-w-0 break-words">
+                    {apollo
+                      ? `Apollo sequence "${send.sequenceName}": step 1 goes on the sequence's schedule, then its follow-ups until a reply`
+                      : `${SENDER_LABELS.gmail}, sends now`}
+                  </dd>
                   <dt className="text-muted-foreground">From</dt>
                   <dd className="min-w-0 break-words">{send.from}</dd>
                   <dt className="text-muted-foreground">To</dt>
@@ -191,11 +207,11 @@ export function LeadReview({
                 <div className="flex gap-2">
                   {check?.kind === "confirm" ? (
                     <Button variant="destructive" disabled={pending} onClick={() => doSend(true)}>
-                      <Send /> Send anyway
+                      <Send /> {apollo ? "Add anyway" : "Send anyway"}
                     </Button>
                   ) : (
                     <Button disabled={pending} onClick={() => doSend(false)}>
-                      <Send /> {pending ? "Sending…" : "Send now"}
+                      <Send /> {pending ? (apollo ? "Adding…" : "Sending…") : apollo ? "Add to sequence" : "Send now"}
                     </Button>
                   )}
                   <Button variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
@@ -264,7 +280,7 @@ export function LeadReview({
 
         {result && (
           <p role="status" className={result.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
-            {result.ok ? (sentNow ? "Sent." : "Saved.") : result.error}
+            {result.ok ? (sentNow ? (apollo ? "Added to the sequence." : "Sent.") : "Saved.") : result.error}
           </p>
         )}
       </CardContent>
