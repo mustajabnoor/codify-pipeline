@@ -88,14 +88,14 @@ isOneToOne: false
                   ]
                 },"do_not_contact": {
                   Row: {
-                    "created_at": string,"domain": string | null,"email": string | null,"id": string,"reason": string | null,"updated_at": string
+                    "added_by": string | null,"created_at": string,"domain": string | null,"email": string | null,"id": string,"reason": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"domain"?: string | null,"email"?: string | null,"id"?: string,"reason"?: string | null,"updated_at"?: string
+                    "added_by"?: string | null,"created_at"?: string,"domain"?: string | null,"email"?: string | null,"id"?: string,"reason"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "created_at"?: string,"domain"?: string | null,"email"?: string | null,"id"?: string,"reason"?: string | null,"updated_at"?: string
+                    "added_by"?: string | null,"created_at"?: string,"domain"?: string | null,"email"?: string | null,"id"?: string,"reason"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     

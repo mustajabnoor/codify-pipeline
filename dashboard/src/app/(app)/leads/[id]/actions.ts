@@ -4,12 +4,12 @@ import { refresh } from "next/cache";
 
 import { requireMember } from "@/lib/auth";
 import { addToSequence, ensureFields, upsertContact } from "@/lib/apollo";
+import { matchFilter } from "@/lib/dnc";
 import { buildMessage, sendGmail } from "@/lib/gmail";
 import { dateInputToIso, LEAD_STATUSES, type LeadStatus, STATUS_LABELS } from "@/lib/labels";
 import { UUID } from "@/lib/leads/detail";
 import {
   draftBody,
-  emailDomain,
   isSendableAddress,
   pickRecipient,
   SENDER_LABELS,
@@ -201,13 +201,10 @@ export async function sendEmail(
     if (!isSendableAddress(to)) throw new Error(`${to} isn't an address we can send to.`);
 
     // Do-not-contact, checked again at the last moment.
-    const domains = [...new Set([emailDomain(to), lead.domain].filter((d): d is string => Boolean(d)))];
-    const { data: blocked, error: dncError } = await supabase
-      .from("do_not_contact")
-      .select("email, domain")
-      // ilike: entries may be stored in any case. buildMessage has already
-      // checked the address holds no characters with a meaning in this filter.
-      .or([`email.ilike.${to}`, ...domains.map((d) => `domain.ilike.${d}`)].join(","));
+    // The address, its domain and the lead's domain (entries are stored lowercase).
+    const filter = matchFilter([to], lead.domain ? [lead.domain] : []);
+    if (!filter) throw new Error("Could not check do-not-contact for this address.");
+    const { data: blocked, error: dncError } = await supabase.from("do_not_contact").select("email, domain").or(filter);
     if (dncError) throw new Error(`Could not check do-not-contact: ${dncError.message}`);
     if (blocked.length) {
       await log(supabase, leadId, actor, "email_blocked", `Not sent: ${to} is on do-not-contact`);

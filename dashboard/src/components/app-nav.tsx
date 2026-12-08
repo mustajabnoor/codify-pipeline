@@ -32,7 +32,7 @@ export function NavLinks({ variant, pathname }: { variant: "sidebar" | "tabs"; p
               className={cn(
                 "flex items-center gap-2 rounded-md text-sm font-medium transition-colors",
                 variant === "tabs"
-                  ? "flex-col gap-1 py-2 text-xs"
+                  ? "flex-col gap-1 px-0.5 py-2 text-center text-xs leading-tight"
                   : "px-3 py-2 hover:bg-accent hover:text-accent-foreground",
                 active ? "text-foreground" : "text-muted-foreground",
                 active && variant === "sidebar" && "bg-accent",
