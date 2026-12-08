@@ -13,6 +13,7 @@ SCHEDULED = {
     "funding": "funding.yml",
     "social": "social.yml",
     "database_search": "database-search.yml",
+    "product_launch": "product-launch.yml",
 }
 
 
@@ -46,6 +47,7 @@ def test_shared_run_step() -> None:
         "PROSPEO_API_KEY",
         "HUNTER_API_KEY",
         "MILLIONVERIFIER_API_KEY",
+        "PRODUCTHUNT_TOKEN",
     ):
         assert f"{secret}: ${{{{ secrets.{secret} }}}}" in text
 

@@ -1,0 +1,42 @@
+{
+  "data": {
+    "posts": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "MjE"
+      },
+      "edges": [
+        {
+          "node": {
+            "id": "400007",
+            "name": "Formfox",
+            "tagline": "Forms that fill your CRM",
+            "description": "No-code forms with HubSpot sync.",
+            "url": "https://www.producthunt.com/posts/formfox?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/FORMFOX?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-06T22:00:00Z",
+            "votesCount": 9,
+            "commentsCount": 3,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "No-Code",
+                    "slug": "no-code"
+                  }
+                },
+                {
+                  "node": {
+                    "name": "Marketing",
+                    "slug": "marketing"
+                  }
+                }
+              ]
+            },
+            "makers": []
+          }
+        }
+      ]
+    }
+  }
+}

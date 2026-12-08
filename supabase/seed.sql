@@ -1,5 +1,5 @@
 -- Starter source configs. Edit them from the dashboard (Sources screen) later.
--- Only job postings and funding are enabled; the rest arrive in Phase 4.
+-- Sources not built yet are disabled.
 
 insert into public.source_configs (source, name, config, schedule, enabled) values
 (
@@ -114,11 +114,15 @@ insert into public.source_configs (source, name, config, schedule, enabled) valu
 (
   'product_launch', 'default',
   '{
-    "producthunt_topics": ["saas", "productivity", "no-code", "artificial-intelligence"],
-    "betalist": true,
-    "min_votes": 20
+    "topics": ["SaaS", "Productivity", "Artificial Intelligence", "No-Code", "E-Commerce",
+               "Marketing", "Fintech"],
+    "exclude_keywords": ["open source", "open-source", "nft", "web3"],
+    "min_votes": 0,
+    "lookback_hours": 36,
+    "max_posts": 20,
+    "request_delay_seconds": 1
   }',
-  '0 6 * * *', false
+  '45 3 * * *', true
 ),
 (
   'agency_partner', 'default',

@@ -4,6 +4,7 @@ from agent.sources.database import DatabaseSearchSource
 from agent.sources.fixture import FixtureSource
 from agent.sources.funding import FundingNewsSource
 from agent.sources.job_posts import JobPostingsSource
+from agent.sources.launches import ProductLaunchSource
 from agent.sources.social import SocialListeningSource
 
 SOURCES: dict[str, type[Source]] = {
@@ -14,6 +15,7 @@ SOURCES: dict[str, type[Source]] = {
         FundingNewsSource,
         SocialListeningSource,
         DatabaseSearchSource,
+        ProductLaunchSource,
     )
 }
 
