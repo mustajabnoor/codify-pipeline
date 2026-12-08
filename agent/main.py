@@ -233,6 +233,10 @@ def _collect(
         report_error=run.record_error,
         ai=assess,
         is_known_url=lambda url: repo.lead_id_for_source_url(url) is not None,
+        is_known_company=lambda domain: (
+            repo.lead_id_for_domain(domain) is not None
+            or repo.is_do_not_contact(domains=[domain], emails=[])
+        ),
         enabled_platforms=platforms,
         on_fetched=run.platform_fetched,
     )

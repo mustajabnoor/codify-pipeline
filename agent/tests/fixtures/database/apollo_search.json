@@ -1,0 +1,29 @@
+{
+  "breadcrumbs": [],
+  "partial_results_only": false,
+  "pagination": {"page": 1, "per_page": 25, "total_entries": 3, "total_pages": 1},
+  "accounts": [],
+  "organizations": [
+    {
+      "id": "64a000000000000000000001",
+      "name": "Northwind Labs",
+      "website_url": "http://www.northwindlabs.com",
+      "linkedin_url": "http://www.linkedin.com/company/northwind-labs",
+      "founded_year": 2023,
+      "primary_domain": "northwindlabs.com"
+    },
+    {
+      "id": "64a000000000000000000002",
+      "name": "Quayside Studio",
+      "website_url": "http://quayside.studio",
+      "primary_domain": "quayside.studio"
+    },
+    {
+      "id": "64a000000000000000000003",
+      "name": "No Domain Inc",
+      "website_url": null,
+      "primary_domain": null
+    }
+  ],
+  "model_ids": ["64a000000000000000000001", "64a000000000000000000002", "64a000000000000000000003"]
+}

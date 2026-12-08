@@ -18,6 +18,7 @@ export const SOURCE_LABELS: Record<LeadSource, string> = {
   google_maps: "Google Maps",
   product_launch: "Product launch",
   agency_partner: "Agency partner",
+  database_search: "Database search",
 };
 
 export const STATUS_LABELS: Record<LeadStatus, string> = {

@@ -35,11 +35,16 @@ _SHIPPED = re.compile(
 
 
 def migration_platforms() -> dict[str, tuple[str, bool]]:
-    """Platforms as the migrations leave them: (source, available) by key."""
-    (path,) = MIGRATIONS.glob("*_source_platforms.sql")
-    rows = {key: (source, avail == "true") for key, source, avail in _ROW.findall(path.read_text())}
-    for later in sorted(MIGRATIONS.glob("*.sql")):
-        for key in _SHIPPED.findall(later.read_text()):
+    """Platforms as the migrations leave them: (source, available) by key.
+    Rows come from every "insert into public.source_platforms"; a later
+    "set available = true" ships one."""
+    rows: dict[str, tuple[str, bool]] = {}
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        text = path.read_text()
+        if "insert into public.source_platforms" in text:
+            for key, source, avail in _ROW.findall(text):
+                rows[key] = (source, avail == "true")
+        for key in _SHIPPED.findall(text):
             rows[key] = (rows[key][0], True)
     return rows
 
@@ -56,7 +61,7 @@ def test_platform_for_url() -> None:
 
 def test_code_and_migration_agree() -> None:
     rows = migration_platforms()
-    assert len(rows) == 19
+    assert len(rows) == 21
     assert set(PLATFORM_HOSTS.values()) <= set(rows)
     collected = {key: cls.name for cls in SOURCES.values() for key in cls.platforms}
     # Exactly the platforms a collector reads are marked available, under its source.

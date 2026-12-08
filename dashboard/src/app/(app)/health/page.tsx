@@ -8,7 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { requireMember } from "@/lib/auth";
 import {
   formatCost,
-  MISSED_AFTER_HOURS,
+  FETCH_HOURS,
+  missedAfterLabel,
   type RunRow,
   runErrors,
   sourceHealth,
@@ -51,7 +52,7 @@ async function Health() {
   await requireMember();
   const supabase = await createClient();
   const now = new Date();
-  const since = new Date(now.getTime() - WINDOW_DAYS * 86400_000).toISOString();
+  const since = new Date(now.getTime() - FETCH_HOURS * 3600_000).toISOString();
   const [runsResult, configsResult, platformsResult, settingsResult] = await Promise.all([
     supabase
       .from("agent_runs")
@@ -79,7 +80,10 @@ async function Health() {
     settingsResult.data?.ai_enabled ?? true,
   );
   const health = sourceHealth(runs, enabled, now);
-  const recent = runs.filter((r) => r.source !== "fixture").slice(0, 20);
+  const weekStart = now.getTime() - WINDOW_DAYS * 86400_000;
+  const recent = runs
+    .filter((r) => r.source !== "fixture" && new Date(r.started_at).getTime() >= weekStart)
+    .slice(0, 20);
 
   return (
     <div className="space-y-6">
@@ -101,7 +105,7 @@ async function Health() {
               {h.missed && (
                 <p className="flex items-center gap-2 text-destructive">
                   <AlertTriangle className="size-4" aria-hidden />
-                  No run in the last {MISSED_AFTER_HOURS}h. Check the GitHub Actions workflow.
+                  No run in the last {missedAfterLabel(h.source)}. Check the GitHub Actions workflow.
                 </p>
               )}
               {h.last && (

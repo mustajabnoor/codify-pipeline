@@ -53,7 +53,15 @@ uv run python -m agent run funding --dry-run
 uv run python -m agent run social --dry-run --no-ai
 ```
 
+```bash
+uv run python -m agent run database_search --dry-run --no-ai
+```
+
 The funding source needs AI to read articles, so it can't run with `--no-ai`.
+Database search runs saved company searches on Apollo and Prospeo
+(`APOLLO_API_KEY`, `PROSPEO_API_KEY`; each platform without its key is skipped
+with an error). Every search page costs a credit, and Apollo spends one more
+per new company it looks up, so even a dry run spends credits.
 
 New leads are extracted, scored and drafted by Claude (see CLAUDE.md §6). That
 needs `ANTHROPIC_API_KEY` (or `CODIFY_ANTHROPIC_API_KEY`); real runs fail without
@@ -99,7 +107,8 @@ uv run ruff check . && uv run ruff format --check . && uv run pytest
 
 ## Scheduled runs (GitHub Actions)
 
-Job postings run at 08:00 and funding news at 08:30 Pakistan time, and a Slack
+Job postings run at 08:00 and funding news at 08:30 Pakistan time, social
+listening every 4 hours and database search on Mondays at 07:45, and a Slack
 summary follows at 09:15 (see CLAUDE.md §9). Failed or partial runs post a Slack
 alert. To run a source by hand: GitHub → **Actions** → pick the workflow →
 **Run workflow** (tick *dry_run* to write nothing).
@@ -107,8 +116,8 @@ alert. To run a source by hand: GitHub → **Actions** → pick the workflow →
 The workflows need these repository secrets (Settings → Secrets and variables
 → Actions), with **pipeline-prod** values: `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`, and for
-contact finding `APOLLO_API_KEY`, `PROSPEO_API_KEY`, `HUNTER_API_KEY` and
-`MILLIONVERIFIER_API_KEY`.
+contact finding and database search `APOLLO_API_KEY`, `PROSPEO_API_KEY`,
+`HUNTER_API_KEY` and `MILLIONVERIFIER_API_KEY`.
 
 Preview the daily summary without posting it:
 

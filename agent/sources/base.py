@@ -15,6 +15,9 @@ ErrorReporter = Callable[..., None]
 # Whether a source URL is already stored as a signal (lets a source skip
 # known items before spending AI tokens on them).
 KnownUrl = Callable[[str], bool]
+# Whether a company domain is already a lead or on do-not-contact (lets a
+# source skip paid lookups for it).
+KnownCompany = Callable[[str], bool]
 # Called with a platform key once its feed / API answered.
 Fetched = Callable[[str], None]
 
@@ -45,6 +48,7 @@ class Source(ABC):
         *,
         ai: Assessor | None = None,
         is_known_url: KnownUrl | None = None,
+        is_known_company: KnownCompany | None = None,
         enabled_platforms: Collection[str] | None = None,
         on_fetched: Fetched | None = None,
     ) -> None:
@@ -53,6 +57,7 @@ class Source(ABC):
         self._report_error = report_error
         self.ai = ai
         self.is_known_url = is_known_url or (lambda _url: False)
+        self.is_known_company = is_known_company or (lambda _domain: False)
         # None: every platform is on (no switches known, e.g. a dry run without a DB).
         self.enabled_platforms = None if enabled_platforms is None else set(enabled_platforms)
         self._on_fetched = on_fetched

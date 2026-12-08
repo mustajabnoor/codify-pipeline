@@ -15,14 +15,20 @@ from typing import Any, Protocol
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from agent.core.http import http_client, request_with_retry
+from agent.core.b2b import (
+    ApolloAPI,
+    HTTPFailure,
+    ProspeoAPI,
+    ProviderError,
+    ProviderStopped,
+    send,
+)
+from agent.core.http import http_client
 from agent.core.models import EmailStatus
 
 log = logging.getLogger(__name__)
 
 HUNTER_URL = "https://api.hunter.io/v2"
-APOLLO_URL = "https://api.apollo.io/api/v1"
-PROSPEO_URL = "https://api.prospeo.io"
 MILLIONVERIFIER_URL = "https://api.millionverifier.com/api/v3/"
 # Seconds MillionVerifier may spend on one address before answering "unknown".
 VERIFY_TIMEOUT = 20
@@ -49,12 +55,9 @@ def seniority_level(value: str | None) -> str | None:
     return "junior" if level else None
 
 
-class EnrichError(Exception):
-    """One lookup failed for this lead; the next lead is tried normally."""
-
-
-class ProviderStopped(EnrichError):
-    """Key rejected or credits used up: every later call would fail too."""
+# One lookup failed for this lead (the next lead is tried normally), or the
+# provider is stopped for the run (key rejected or credits used up).
+EnrichError = ProviderError
 
 
 class Person(BaseModel):
@@ -111,38 +114,11 @@ VERDICTS = {
 }
 
 
-class _Failure(Exception):
-    """A non-2xx answer, for the provider to classify."""
-
-    def __init__(self, status: int, body: Any) -> None:
-        self.status = status
-        self.body = body if isinstance(body, dict) else {}
-
-
-def _send(client: httpx.Client, provider: str, method: str, url: str, **kwargs: Any) -> Any:
-    """JSON from a 2xx answer. Raises _Failure for other statuses (after
-    retries for 429 / 5xx) and EnrichError for network errors."""
-    try:
-        response = request_with_retry(client, method, url, label=provider, **kwargs)
-    except httpx.HTTPStatusError as exc:
-        try:
-            body = exc.response.json()
-        except ValueError:
-            body = None
-        raise _Failure(exc.response.status_code, body) from None
-    except httpx.HTTPError as exc:
-        raise EnrichError(f"{provider} request failed: {type(exc).__name__}") from None
-    try:
-        return response.json()
-    except ValueError:
-        raise EnrichError(f"{provider} returned invalid JSON") from None
-
-
 def _get(client: httpx.Client, provider: str, url: str, params: dict[str, str]) -> Any:
     """Hunter / MillionVerifier: 401, 403 and 429 stop the provider."""
     try:
-        return _send(client, provider, "GET", url, params=params)
-    except _Failure as exc:
+        return send(client, provider, "GET", url, params=params)
+    except HTTPFailure as exc:
         detail = _hunter_error(exc.body)
         message = f"{provider} returned HTTP {exc.status}" + (f": {detail}" if detail else "")
         if exc.status in (401, 403, 429):
@@ -214,21 +190,10 @@ class Apollo:
     name = "apollo"
 
     def __init__(self, api_key: str, transport: httpx.BaseTransport | None = None) -> None:
-        self._client = http_client(transport)
-        self._client.headers["x-api-key"] = api_key
+        self._api = ApolloAPI(api_key, transport)
 
     def _post(self, path: str, params: list[tuple[str, str]]) -> Any:
-        try:
-            return _send(self._client, "Apollo", "POST", f"{APOLLO_URL}{path}", params=params)
-        except _Failure as exc:
-            details = exc.body.get("error_details")
-            details = details if isinstance(details, dict) else {}
-            detail = details.get("message") or exc.body.get("error") or exc.body.get("message")
-            message = f"Apollo returned HTTP {exc.status}" + (f": {detail}" if detail else "")
-            # 401 bad key, 402 / "credits" used up, 403 endpoint not in the
-            # plan or key, 429 rate limit (after retries).
-            stop = exc.status in (401, 402, 403, 429) or "credit" in str(detail).lower()
-            raise (ProviderStopped if stop else EnrichError)(message) from None
+        return self._api.post(path, params)
 
     def domain_search(self, domain: str) -> list[Person]:
         params = [
@@ -289,32 +254,11 @@ class Prospeo:
     name = "prospeo"
 
     def __init__(self, api_key: str, transport: httpx.BaseTransport | None = None) -> None:
-        self._client = http_client(transport)
-        self._client.headers["X-KEY"] = api_key
+        self._api = ProspeoAPI(api_key, transport)
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any] | None:
         """The answer, or None for "no match" / "no results" (not charged)."""
-        try:
-            data = _send(self._client, "Prospeo", "POST", f"{PROSPEO_URL}{path}", json=body)
-        except _Failure as exc:
-            code = str(exc.body.get("error_code") or "")
-            if code in ("NO_MATCH", "NO_RESULTS"):
-                return None
-            detail = code or exc.body.get("message")
-            if extra := exc.body.get("filter_error"):
-                detail = f"{detail} ({extra})"
-            message = f"Prospeo returned HTTP {exc.status}" + (f": {detail}" if detail else "")
-            stop = exc.status == 429 or code in (
-                "INVALID_API_KEY",
-                "INSUFFICIENT_CREDITS",
-                "PLAN_REQUIRED",
-            )
-            raise (ProviderStopped if stop else EnrichError)(message) from None
-        if not isinstance(data, dict):
-            raise EnrichError("Prospeo returned an unexpected answer")
-        if data.get("error"):
-            raise EnrichError(f"Prospeo returned an error: {data.get('error_code')}")
-        return data
+        return self._api.post(path, body)
 
     def domain_search(self, domain: str) -> list[Person]:
         filters = {

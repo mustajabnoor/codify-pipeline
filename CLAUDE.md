@@ -54,7 +54,7 @@ README.md
 .env.example           every required variable, no real values
 ```
 
-## 4. Lead sources (all 7 are in scope; Upwork is deliberately EXCLUDED)
+## 4. Lead sources (all 8 are in scope; Upwork is deliberately EXCLUDED)
 
 | # | Source | Buying signal | How to collect | Cadence |
 |---|---|---|---|---|
@@ -65,6 +65,7 @@ README.md
 | 5 | **Google Maps** | Local business with no website or a broken/outdated one | Google Places API or Apify Google Maps scraper, by city + category | Weekly |
 | 6 | **Product launches** | New product launched, founder likely needs help scaling/fixing | Product Hunt API (GraphQL), BetaList feed | Daily |
 | 7 | **Agency partners** | Marketing/design agency with no development service | Clutch + Google Maps searches; check service list on their site | Weekly |
+| 8 | **Database search** | Company matching a saved search: recently funded, hiring developers, on Bubble / Shopify, growing fast | Apollo and Prospeo company search APIs (B2B databases) | Weekly |
 
 Search keywords, subreddits, cities, categories and job titles live in the `source_configs` table, **not in code**, so they can be edited from the dashboard.
 
@@ -106,6 +107,11 @@ Enrichment runs after scoring (not before) so rejects and weak leads spend no lo
   - A lead is named `u/<author>`, with no domain (dedupe on the post URL, no email lookup). Its contact is the poster's profile (`other_url`), and the draft is a reply a human sends.
   - On a 429 after retries the run stops asking Reddit until the next run.
   - Only `fetch_subreddit` talks to Reddit, so moving to the official API (once approved keys exist) changes that one method.
+- **Database search (Apollo, Prospeo)** (`agent/sources/database.py`): saved searches in `source_configs.config.searches`, each with a `platform`, a short `signal` and the provider's own `filters` (Prospeo's can be copied from its dashboard's "Search API" button; Apollo's are query parameters, with `"today-N"` for dates), `max_pages` (default 1).
+  - Prospeo `/search-company` (1 credit per page of 25) returns full company records. Apollo `/mixed_companies/search` (1 credit per page) returns only names and domains, so each company that isn't a lead yet (and isn't on do-not-contact) gets an Organization Enrichment lookup (1 credit), up to `apollo_enrich_per_run` (20). Known companies get their signal without one.
+  - A company matched by several searches of a platform is one candidate whose signal lists them all; company facts come from the provider (funding amounts in USD only), so the AI extract step is skipped (`metadata.ai_prompts.extract = "provider_data"`). At most `max_new_per_run` (25) new companies per platform and run.
+  - The signal's `source_url` is the company's site (`https://<domain>`): neither provider has a public company page, so a company gets one database-search signal, from whichever platform found it first; the provider's id is in `metadata.provider_id`.
+  - A platform switched on without its key fails alone; a rejected key, used-up credits or a rate limit stops that platform for the run; Prospeo's `PLAN_REQUIRED` / `INVALID_FILTERS` fail only that search. Both platforms ship switched off. The Apollo/Prospeo HTTP and error handling is shared with contact finding (`agent/core/b2b.py`).
 - **Domain normalization** drops platform hosts (reddit.com, linkedin.com, github.com, producthunt.com, job-board / ATS hosts like greenhouse.io, …) so a link to them never becomes a company domain; customer subdomains on hosting platforms (`acme.myshopify.com`) are kept. List lives in `agent/core/normalize.py`.
 
 ## 6. AI steps (Claude API)
@@ -138,7 +144,7 @@ Implementation (`agent/ai/`):
 Write schema as SQL migrations in `/supabase/migrations` (named `YYYYMMDDHHMMSS_name.sql`). Use `uuid` PKs (`gen_random_uuid()`), `created_at` / `updated_at timestamptz` with an `updated_at` trigger. Enable RLS on every table: signed-in users whose email is in `team_members` can read/write (`public.is_team_member()`); `anon` gets nothing; the agent uses the service-role key. Views use `security_invoker = true`. CI applies all migrations to plain Postgres (`supabase/tests/ci_bootstrap.sql` stubs the Supabase `auth` schema and roles) and runs `supabase/tests/rls_smoke.sql`.
 
 **Enums**
-- `lead_source`: job_posting, funding, social, tech_stack, google_maps, product_launch, agency_partner
+- `lead_source`: job_posting, funding, social, tech_stack, google_maps, product_launch, agency_partner, database_search
 - `lead_status`: new, reviewing, approved, rejected, contacted, replied, meeting, proposal, won, lost, nurture
 - `email_status`: unverified, valid, risky, catch_all, invalid
 - `channel`: email, linkedin, x, reddit_reply, whatsapp, phone, other
@@ -162,7 +168,7 @@ Write schema as SQL migrations in `/supabase/migrations` (named `YYYYMMDDHHMMSS_
 - `leads.source_platform` and `signals.platform` reference `source_platforms(key)`.
 
 **Views** (for the dashboard)
-- `v_source_performance` — per `first_source` (all 7 listed, even with 0 leads): leads, approved, contacted, replied, meetings, won, reply rate, win rate. Stages are cumulative (a lead in `meeting` also counts as contacted and replied); reply/win rate are over contacted
+- `v_source_performance` — per `first_source` (all 8 listed, even with 0 leads): leads, approved, contacted, replied, meetings, won, reply rate, win rate. Stages are cumulative (a lead in `meeting` also counts as contacted and replied); reply/win rate are over contacted
 - `v_daily_stats` — new leads per day (Asia/Karachi) per source, high-score (≥8) count
 - `v_followups_due` — leads where `next_follow_up_at <= now()` and status not in (won, lost, rejected)
 
@@ -190,7 +196,7 @@ Implementation (`dashboard/`, details in `dashboard/README.md`):
 - Today (`/`): new leads and 8+ leads today come from `v_daily_stats` for today's Karachi date; follow-ups due from `v_followups_due`; "replies waiting" counts leads in status `replied` (until reply import in Phase 5). Top new leads = the 10 best-scored `new` leads from the last 24h.
 - Sources (`/sources`, `src/app/(app)/sources/`): the Claude API switch (with how many leads wait to be scored), then each source's platforms with an on/off switch, last run time, status, counts and error. Planned platforms show "Not available" with a locked switch; funding platforms show "Paused: needs Claude" while AI is off. Switches apply from the next scheduled run. "Run now" and config editing come later.
 - Leads list, lead detail and export show the platform ("Job posting via RemoteOK").
-- Agent health (`/health`): runs from the last 7 days per source (enabled sources always listed; `fixture` hidden), last run's counts, tokens, cost and errors, and the same "no run in 26h" warning as the Slack summary (`src/lib/health.ts`). Sources with every platform off, or paused while AI is off, aren't flagged (`expectedSources` in `src/lib/platforms.ts` mirrors `expected_sources` in `agent/core/db.py`).
+- Agent health (`/health`): runs from the last 7 days per source (enabled sources always listed; `fixture` hidden), last run's counts, tokens, cost and errors, and the same "no run in 26h" warning as the Slack summary (a week for weekly sources: `MISSED_AFTER_HOURS_BY_SOURCE` in `src/lib/health.ts` mirrors `MISSED_AFTER_BY_SOURCE` in `agent/summary.py`). Sources with every platform off, or paused while AI is off, aren't flagged (`expectedSources` in `src/lib/platforms.ts` mirrors `expected_sources` in `agent/core/db.py`).
 - Export (`/leads/export?format=xlsx|csv&<filters>`): all matching leads up to 5,000, one row per lead with the primary contact and the latest draft (edited `final_body` if any, else `draft_body`). CSV neutralises cells that spreadsheets would run as formulas. `.xlsx` uses exceljs (its old `uuid` is overridden in `package.json`).
 - `src/lib/database.types.ts` is generated from the migrations (`npm run gen:types`); CI fails when it's stale.
 - Hosting: Vercel project in the owner's own Vercel account (not the client account linked to the same GitHub login), root directory `dashboard`, deploying `main` to production. Env vars: Production = pipeline-prod URL + anon key; Preview = pipeline-dev. pipeline-prod Supabase Auth: Site URL `https://pipeline.codify-labs.com`, redirect URL `https://pipeline.codify-labs.com/**`; users added in Auth → Users and `team_members`.
@@ -207,13 +213,14 @@ Current schedule (cron in UTC → Asia/Karachi):
 | `job-posting.yml` | `0 3 * * *` | 08:00 | `python -m agent run job_posting` |
 | `funding.yml` | `30 3 * * *` | 08:30 | `python -m agent run funding` |
 | `social.yml` | `17 */4 * * *` | every 4h at :17 (04:17, 08:17, …) | `python -m agent run social` |
+| `database-search.yml` | `45 2 * * 1` | Monday 07:45 | `python -m agent run database_search` |
 | `daily-summary.yml` | `15 4 * * *` | 09:15 | `python -m agent summary` |
 
 - Source workflows call the shared `run-source.yml` (`workflow_call`); a new source only needs a small caller file with its cron and a `concurrency` group. Manual runs have a `dry_run` checkbox.
 - **GitHub cron is the source of truth** for when a source runs; `source_configs.schedule` is informational until the dashboard's "Run now" (Phase 3) triggers workflows. `enabled = false` in `source_configs` still makes a scheduled run a no-op, and so does switching every platform of a source off.
-- Required GitHub Actions secrets (prod values): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`. Enrichment: `APOLLO_API_KEY`, `PROSPEO_API_KEY`, `HUNTER_API_KEY`, `MILLIONVERIFIER_API_KEY` (optional; without them leads are saved with no contact / unverified emails).
+- Required GitHub Actions secrets (prod values): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`. Enrichment: `APOLLO_API_KEY`, `PROSPEO_API_KEY`, `HUNTER_API_KEY`, `MILLIONVERIFIER_API_KEY` (optional; without them leads are saved with no contact / unverified emails). Database search needs `APOLLO_API_KEY` / `PROSPEO_API_KEY` for its platforms.
 - **Slack alerts** (`agent/core/slack.py`): a real run that ends `failed` or `partial` (or can't start, e.g. missing secrets) posts one alert with counts, the first 5 errors and a link to the Actions run. Successful and dry runs post nothing. Posting never raises, and the webhook URL is never logged.
-- **Daily summary** (`agent/summary.py`): new leads in the last 24h per source, 8+ count, auto-rejected count, top 5 leads, last run per enabled source (flagged when a source hasn't run in 26h; sources switched off or paused aren't), follow-ups due and AI cost. While Claude AI is off it says so. A quiet day still posts, so silence means the summary itself failed. `python -m agent summary --dry-run` prints the message instead of posting it.
+- **Daily summary** (`agent/summary.py`): new leads in the last 24h per source, 8+ count, auto-rejected count, top 5 leads, last run per enabled source (flagged when a source hasn't run in 26h, or 7 days + 2h for weekly ones like database search; sources switched off or paused aren't), follow-ups due and AI cost. While Claude AI is off it says so. A quiet day still posts, so silence means the summary itself failed. `python -m agent summary --dry-run` prints the message instead of posting it.
 
 ## 10. Environment variables (document all in `.env.example`, never commit real values)
 
@@ -273,7 +280,7 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
   - 4.1 Social listening: Reddit via public RSS (done; ships switched off. The Reddit API keys in the cloud environment are placeholders, and on 2026-11-03 Reddit answered 429 to unauthenticated feed requests from a cloud IP, so check a manual dry run from GitHub Actions before relying on it. F5Bot and Indie Hackers come later)
   - **Paused on 2026-12-06** (Product launches, Google Maps, Tech-stack, Agency partners) to add Apollo + Prospeo and sending from the dashboard:
   - 4.2 Apollo + Prospeo as contact finders next to Hunter (done; built from the providers' API docs and tested with fixtures, not yet checked live: do a `--dry-run --enrich` run once `APOLLO_API_KEY` / `PROSPEO_API_KEY` are set)
-  - 4.3 Apollo + Prospeo as lead sources (database search)
+  - 4.3 Apollo + Prospeo as lead sources: database search, weekly (done; migrations `20261208090000_database_search_enum.sql` and `20261208090100_database_search.sql` must be applied to dev and prod before the code runs. Built from the providers' API docs and tested with fixtures, not yet checked live: the default searches' Prospeo location / technology names and Apollo technology uids may need adjusting after a first manual dry run with keys)
   - 4.4 Send button on lead detail (approved drafts only, human click): Gmail, then Apollo sequences, with a dashboard setting choosing the sender. Replaces the Instantly/Smartlead export planned for Phase 5; update §2 and §11 in that PR.
 - **Phase 5 — Outreach:** push approved leads to Instantly/Smartlead, reply import + AI reply categorization, follow-up reminders, source performance view.
 

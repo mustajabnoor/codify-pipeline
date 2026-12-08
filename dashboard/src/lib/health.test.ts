@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCost, type RunRow, runErrors, sourceHealth } from "./health";
+import { formatCost, missedAfterLabel, type RunRow, runErrors, sourceHealth } from "./health";
 
 const NOW = new Date("2026-10-30T12:00:00Z");
 
@@ -43,6 +43,19 @@ describe("sourceHealth", () => {
     ]);
     expect(health[1].week).toEqual({ runs: 2, failed: 0, leadsNew: 4, cost: 0.75 });
     expect(health[0].week.failed).toBe(1);
+  });
+});
+
+describe("weekly sources", () => {
+  it("get a week before they count as missed", () => {
+    const health = (startedAt: string) =>
+      sourceHealth([run("database_search", startedAt)], ["database_search"], NOW)[0];
+    expect(health("2026-10-23T14:00:00Z").missed).toBe(false); // 6 days 22h ago
+    expect(health("2026-10-23T14:00:00Z").week.runs).toBe(1);
+    expect(health("2026-10-23T09:00:00Z").missed).toBe(true); // 7 days 3h ago
+    expect(health("2026-10-23T09:00:00Z").week.runs).toBe(0); // outside the 7-day stats
+    expect(missedAfterLabel("database_search")).toBe("7 days");
+    expect(missedAfterLabel("job_posting")).toBe("26h");
   });
 });
 

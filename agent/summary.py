@@ -14,6 +14,8 @@ TEAM_TZ = ZoneInfo("Asia/Karachi")
 WINDOW = timedelta(hours=24)
 # A daily source with no run in this long missed its schedule.
 MISSED_AFTER = timedelta(hours=26)
+# Sources that run less often (dashboard/src/lib/health.ts mirrors this).
+MISSED_AFTER_BY_SOURCE = {"database_search": timedelta(days=7, hours=2)}
 HIGH_SCORE = 8
 TOP_LEADS = 5
 
@@ -47,8 +49,24 @@ class DailySummary:
         return sum(self.new_by_source.values())
 
 
+def missed_after(source: str) -> timedelta:
+    return MISSED_AFTER_BY_SOURCE.get(source, MISSED_AFTER)
+
+
+def _window_label(window: timedelta) -> str:
+    if window.days >= 7:
+        return f"{window.days} days"
+    return f"{int(window.total_seconds() // 3600)}h"
+
+
 def _health(source: str, runs: list[RunDigest], now: datetime) -> SourceHealth:
-    mine = sorted((r for r in runs if r.source == source), key=lambda r: r.started_at)
+    """The source's runs within its own window (26h, or a week for weekly
+    sources)."""
+    since = now - missed_after(source)
+    mine = sorted(
+        (r for r in runs if r.source == source and r.started_at >= since),
+        key=lambda r: r.started_at,
+    )
     last = mine[-1] if mine else None
     return SourceHealth(
         source=source,
@@ -56,7 +74,7 @@ def _health(source: str, runs: list[RunDigest], now: datetime) -> SourceHealth:
         runs=len(mine),
         leads_new=sum(r.leads_new for r in mine),
         errors=sum(r.errors for r in mine),
-        missed=last is None or now - last.started_at > MISSED_AFTER,
+        missed=last is None,
     )
 
 
@@ -64,7 +82,7 @@ def build_summary(reader: ReportReader, now: datetime) -> DailySummary:
     since = now - WINDOW
     leads = reader.recent_leads(since)
     # Look back far enough to tell "missed" from "ran yesterday morning".
-    runs = reader.recent_runs(now - MISSED_AFTER)
+    runs = reader.recent_runs(now - max(MISSED_AFTER, *MISSED_AFTER_BY_SOURCE.values()))
     summary = DailySummary(since=since, until=now)
     for lead in leads:
         summary.new_by_source[lead.first_source] = (
@@ -95,7 +113,8 @@ def _lead_line(lead: LeadDigest) -> str:
 
 def _health_line(h: SourceHealth) -> str:
     if h.missed:
-        return f":rotating_light: *{h.source}*: no run in the last 26h"
+        window = _window_label(missed_after(h.source))
+        return f":rotating_light: *{h.source}*: no run in the last {window}"
     emoji = STATUS_EMOJI.get(h.last_status or "", ":grey_question:")
     errors = f", {h.errors} errors" if h.errors else ""
     return f"{emoji} *{h.source}*: {h.last_status}, {h.leads_new} new{errors}"
