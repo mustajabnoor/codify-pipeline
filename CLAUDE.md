@@ -272,7 +272,7 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
 - **Phase 4 — More sources:** Social listening, Product launches, then Google Maps, Tech-stack, Agency partners.
   - 4.1 Social listening: Reddit via public RSS (done; ships switched off. The Reddit API keys in the cloud environment are placeholders, and on 2026-11-03 Reddit answered 429 to unauthenticated feed requests from a cloud IP, so check a manual dry run from GitHub Actions before relying on it. F5Bot and Indie Hackers come later)
   - **Paused on 2026-12-06** (Product launches, Google Maps, Tech-stack, Agency partners) to add Apollo + Prospeo and sending from the dashboard:
-  - 4.2 Apollo + Prospeo as contact finders next to Hunter (done)
+  - 4.2 Apollo + Prospeo as contact finders next to Hunter (done; built from the providers' API docs and tested with fixtures, not yet checked live: do a `--dry-run --enrich` run once `APOLLO_API_KEY` / `PROSPEO_API_KEY` are set)
   - 4.3 Apollo + Prospeo as lead sources (database search)
   - 4.4 Send button on lead detail (approved drafts only, human click): Gmail, then Apollo sequences, with a dashboard setting choosing the sender. Replaces the Instantly/Smartlead export planned for Phase 5; update §2 and §11 in that PR.
 - **Phase 5 — Outreach:** push approved leads to Instantly/Smartlead, reply import + AI reply categorization, follow-up reminders, source performance view.
