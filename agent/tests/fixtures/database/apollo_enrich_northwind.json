@@ -1,0 +1,24 @@
+{
+  "organization": {
+    "id": "64a000000000000000000001",
+    "name": "Northwind Labs",
+    "website_url": "http://www.northwindlabs.com",
+    "linkedin_url": "http://www.linkedin.com/company/northwind-labs",
+    "founded_year": 2023,
+    "primary_domain": "northwindlabs.com",
+    "industry": "computer software",
+    "keywords": ["logistics", "saas"],
+    "estimated_num_employees": 18,
+    "city": "Austin",
+    "state": "Texas",
+    "country": "United States",
+    "short_description": "Northwind Labs builds route planning software for regional couriers.",
+    "total_funding": 3000000,
+    "latest_funding_round_date": "2026-11-25T00:00:00.000+00:00",
+    "latest_funding_stage": "Seed",
+    "funding_events": [
+      {"id": "f1", "date": "2026-11-25T00:00:00.000+00:00", "type": "Seed", "investors": "Example Ventures", "amount": "3M", "currency": "$"}
+    ],
+    "technology_names": ["React", "Node.js", "Stripe"]
+  }
+}

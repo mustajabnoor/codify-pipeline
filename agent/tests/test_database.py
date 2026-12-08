@@ -1,0 +1,413 @@
+"""Database search (Apollo + Prospeo company searches): parsing, search
+config, caps, platform failures and full runs against saved answers. The
+fixtures are invented companies in each provider's documented format."""
+
+import json
+import re
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qsl, urlsplit
+
+import httpx
+import pytest
+
+from agent import main as cli
+from agent.core.config import Settings
+from agent.core.db import MemoryRepository, PlatformRow
+from agent.core.models import LeadSource, RunStatus, SourceConfig
+from agent.sources.database import (
+    DEFAULT_SEARCHES,
+    DatabaseSearchSource,
+    Search,
+    apollo_params,
+    parse_apollo,
+    parse_prospeo,
+)
+
+from .conftest import FakeAI, make_candidate
+
+FIXTURES = Path(__file__).parent / "fixtures" / "database"
+MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+
+
+def fixture(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / name).read_text())
+
+
+FUNDED = {
+    "name": "Recently funded",
+    "platform": "prospeo",
+    "signal": "raised a round in the last 30 days",
+    "filters": {"company_funding": {"stage": ["Seed", "Series A"], "funding_date": 30}},
+}
+HIRING = {
+    "name": "Hiring developers",
+    "platform": "prospeo",
+    "signal": "hiring a developer",
+    "filters": {"company_job_posting_hiring_for": {"include": ["react developer"]}},
+}
+APOLLO_FUNDED = {
+    "name": "Recently funded (Apollo)",
+    "platform": "apollo",
+    "signal": "raised a round in the last 30 days",
+    "filters": {
+        "latest_funding_date_range[min]": "today-30",
+        "organization_num_employees_ranges[]": ["1,50"],
+    },
+}
+
+
+def config(*searches: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+    return {
+        "searches": list(searches) or [FUNDED, HIRING, APOLLO_FUNDED],
+        "max_new_per_run": 25,
+        "apollo_enrich_per_run": 20,
+        **overrides,
+    }
+
+
+class Providers:
+    """Answers like Apollo and Prospeo; records each request.
+    `prospeo_error` / `apollo_error`: (status, body) returned instead."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, Any]] = []  # (provider, path, body or params)
+        self.prospeo_error: dict[str, tuple[int, dict[str, Any]]] = {}  # by search filter key
+        self.apollo_error: tuple[int, dict[str, Any]] | None = None
+        self.keys: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        url = urlsplit(str(request.url))
+        if url.hostname == "api.prospeo.io":
+            self.keys.append(request.headers.get("X-KEY", ""))
+            body = json.loads(request.content)
+            self.requests.append(("prospeo", url.path, body))
+            first = next(iter(body["filters"]))
+            if first in self.prospeo_error:
+                status, error = self.prospeo_error[first]
+                return httpx.Response(status, json=error)
+            if first == "company_funding":
+                return httpx.Response(200, json=fixture("prospeo_funded.json"))
+            if first == "company_job_posting_hiring_for":
+                return httpx.Response(200, json=fixture("prospeo_hiring.json"))
+            return httpx.Response(400, json={"error": True, "error_code": "NO_RESULTS"})
+        if url.hostname == "api.apollo.io":
+            self.keys.append(request.headers.get("x-api-key", ""))
+            params = parse_qsl(url.query)
+            self.requests.append(("apollo", url.path, params))
+            if self.apollo_error:
+                return httpx.Response(self.apollo_error[0], json=self.apollo_error[1])
+            if url.path.endswith("/mixed_companies/search"):
+                return httpx.Response(200, json=fixture("apollo_search.json"))
+            if url.path.endswith("/organizations/enrich"):
+                domain = dict(params)["domain"]
+                name = {
+                    "northwindlabs.com": "apollo_enrich_northwind.json",
+                    "quayside.studio": "apollo_enrich_quayside_eur.json",
+                }[domain]
+                return httpx.Response(200, json=fixture(name))
+        return httpx.Response(404)
+
+    def paths(self, provider: str) -> list[str]:
+        return [path for p, path, _ in self.requests if p == provider]
+
+    def enriched(self) -> list[str]:
+        return [
+            dict(params)["domain"]
+            for p, path, params in self.requests
+            if p == "apollo" and path.endswith("/organizations/enrich")
+        ]
+
+
+@pytest.fixture
+def providers(monkeypatch: pytest.MonkeyPatch) -> Providers:
+    fake = Providers()
+    monkeypatch.setattr(DatabaseSearchSource, "transport", httpx.MockTransport(fake))
+    monkeypatch.setattr("agent.core.http.time.sleep", lambda _seconds: None)
+    # Both keys are set, which would turn contact search (agent/enrich, tested
+    # in test_enrich.py) on, with clients of its own: keep it out of these runs.
+    monkeypatch.setattr(cli, "build_enricher", lambda *_args, **_kwargs: None)
+    return fake
+
+
+KEYS = {"apollo_api_key": "apollo-test", "prospeo_api_key": "prospeo-test"}
+
+
+def run(
+    cfg: dict[str, Any],
+    *,
+    repo: MemoryRepository | None = None,
+    keys: dict[str, str] | None = None,
+    switches: dict[str, bool] | None = None,
+    ai: FakeAI | None = None,
+    dry_run: bool = False,
+) -> tuple[RunStatus, MemoryRepository]:
+    repo = repo or MemoryRepository()
+    repo.source_configs = [
+        SourceConfig(source=LeadSource.DATABASE_SEARCH, name="default", config=cfg)
+    ]
+    switches = {"apollo": True, "prospeo": True} if switches is None else switches
+    repo.platforms = [PlatformRow(k, "database_search", on) for k, on in switches.items()]
+    settings = Settings(_env_file=None, **(KEYS if keys is None else keys))
+    status = cli.run_source(
+        "database_search", settings=settings, repo=repo, dry_run=dry_run, ai=ai or FakeAI()
+    )
+    return status, repo
+
+
+def leads_by_domain(repo: MemoryRepository) -> dict[str, dict[str, Any]]:
+    return {lead["domain"]: lead for lead in repo.leads.values()}
+
+
+# --- parsing -------------------------------------------------------------------
+
+
+def test_parse_prospeo() -> None:
+    rows = [r["company"] for r in fixture("prospeo_funded.json")["results"]]
+    brightloop = parse_prospeo(rows[0])
+    assert brightloop is not None
+    assert (brightloop.name, brightloop.domain, brightloop.ref) == (
+        "Brightloop",
+        "brightloop.io",
+        "cccc0000brightloop",
+    )
+    assert brightloop.description and brightloop.description.startswith("Brightloop is a patient")
+    assert (brightloop.size, brightloop.country, brightloop.city) == (
+        "11-20",
+        "United Kingdom",
+        "London",
+    )
+    # The latest of the funding events, in USD.
+    assert brightloop.funding_amount == Decimal(2500000)
+    assert (brightloop.funding_round, brightloop.funding_date) == ("Seed", date(2026, 11, 20))
+    assert brightloop.tech == ["Bubble", "Stripe", "Google Analytics"]
+    assert brightloop.open_roles == ["Senior React Developer"]
+    assert brightloop.source_url == "https://brightloop.io"
+    assert parse_prospeo(rows[2]) is None  # no domain
+    assert parse_prospeo("garbage") is None
+
+
+def test_parse_apollo_search_and_enrichment() -> None:
+    thin = parse_apollo(fixture("apollo_search.json")["organizations"][0], enriched=False)
+    assert thin is not None and not thin.enriched
+    assert (thin.domain, thin.industry, thin.funding_round) == ("northwindlabs.com", None, None)
+    assert thin.source_url == "https://northwindlabs.com"
+
+    full = parse_apollo(fixture("apollo_enrich_northwind.json")["organization"], enriched=True)
+    assert full is not None
+    assert (full.industry, full.size, full.country, full.city) == (
+        "computer software",
+        "11-50",
+        "United States",
+        "Austin",
+    )
+    assert (full.funding_amount, full.funding_round, full.funding_date) == (
+        Decimal(3000000),
+        "Seed",
+        date(2026, 11, 25),
+    )
+
+    # A round in euros keeps its stage and date but no amount (USD only).
+    eur = parse_apollo(fixture("apollo_enrich_quayside_eur.json")["organization"], enriched=True)
+    assert eur is not None
+    assert (eur.funding_amount, eur.funding_round) == (None, "Pre Seed")
+
+
+def test_apollo_params() -> None:
+    params = apollo_params(
+        {
+            "latest_funding_date_range[min]": "today-30",
+            "organization_num_employees_ranges[]": ["1,10", "11,50"],
+            "organization_headcount_growth_past_n_months": 6,
+            "page": 9,
+            "q_organization_keyword_tags[]": [],
+        },
+        date(2026, 12, 8),
+    )
+    assert params == [
+        ("latest_funding_date_range[min]", "2026-11-08"),
+        ("organization_num_employees_ranges[]", "1,10"),
+        ("organization_num_employees_ranges[]", "11,50"),
+        ("organization_headcount_growth_past_n_months", "6"),
+    ]
+
+
+def test_search_config() -> None:
+    search = Search.from_config({**FUNDED, "max_pages": 50})
+    assert (search.platform, search.max_pages) == ("prospeo", 10)
+    for bad, reason in [
+        ({**FUNDED, "platform": "hunter"}, "platform must be apollo or prospeo"),
+        ({**FUNDED, "filters": {}}, "no filters"),
+        ({**FUNDED, "name": ""}, "no name"),
+        ("nope", "not an object"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            Search.from_config(bad)
+
+
+def test_default_searches_are_valid() -> None:
+    searches = [Search.from_config(raw) for raw in DEFAULT_SEARCHES]
+    assert {s.platform for s in searches} == {"apollo", "prospeo"}
+    assert len({s.name for s in searches}) == len(searches)
+
+
+def test_migration_seeds_the_default_config() -> None:
+    (path,) = MIGRATIONS.glob("*_database_search.sql")
+    match = re.search(r"\$config\$(.*?)\$config\$", path.read_text(), re.S)
+    assert match is not None
+    assert json.loads(match.group(1)) == DatabaseSearchSource.default_config
+
+
+# --- full runs -----------------------------------------------------------------
+
+
+def test_run_end_to_end(providers: Providers) -> None:
+    ai = FakeAI()
+    status, repo = run(config(), ai=ai)
+    assert status is RunStatus.SUCCESS
+    leads = leads_by_domain(repo)
+    assert sorted(leads) == [
+        "brightloop.io",
+        "kelpiehealth.com",
+        "northwindlabs.com",
+        "quayside.studio",
+        "tidewatergoods.com",
+    ]
+    assert {lead["first_source"] for lead in leads.values()} == {"database_search"}
+    assert leads["brightloop.io"]["source_platform"] == "prospeo"
+    assert leads["northwindlabs.com"]["source_platform"] == "apollo"
+    # Company facts come from the provider, not from AI extraction.
+    assert Decimal(leads["brightloop.io"]["funding_amount"]) == 2500000
+    assert leads["northwindlabs.com"]["industry"] == "computer software"
+    assert leads["quayside.studio"]["funding_amount"] is None
+    assert {task for task, _ in ai.calls} == {"score", "draft"}
+
+    # Brightloop matched two Prospeo searches: one signal lists both.
+    (signal,) = [s for s in repo.signals.values() if s["source_url"] == "https://brightloop.io"]
+    assert signal["metadata"]["searches"] == ["Recently funded", "Hiring developers"]
+    assert signal["signal_type"] == "database_match" and signal["platform"] == "prospeo"
+    assert "Matched saved search: Hiring developers" in signal["raw_text"]
+    assert "Open roles: Senior React Developer" in signal["raw_text"]
+    assert signal["metadata"]["ai_prompts"]["extract"] == "provider_data"
+
+    # One search page per search, one lookup per new Apollo company.
+    assert providers.paths("prospeo") == ["/search-company", "/search-company"]
+    assert providers.enriched() == ["northwindlabs.com", "quayside.studio"]
+    assert set(providers.keys) == {"apollo-test", "prospeo-test"}
+    runs = {r.key: (r.status, r.leads_new) for r in repo.platform_runs}
+    assert runs == {"apollo": (RunStatus.SUCCESS, 2), "prospeo": (RunStatus.SUCCESS, 3)}
+
+
+def test_second_run_skips_known_companies_without_cost(providers: Providers) -> None:
+    _, repo = run(config())
+    ai = FakeAI()
+    providers.requests.clear()
+    status, repo = run(config(), repo=repo, ai=ai)
+    assert status is RunStatus.SUCCESS
+    assert ai.calls == [] and providers.enriched() == []
+    assert len(repo.leads) == 5
+
+
+def test_known_company_gets_a_signal_without_a_lookup(providers: Providers) -> None:
+    repo = MemoryRepository()
+    known = make_candidate(company="Northwind Labs", website="https://northwindlabs.com")
+    lead_id = repo.create_lead(known)
+    repo.dnc_domains.add("quayside.studio")
+    status, repo = run(config(APOLLO_FUNDED), repo=repo)
+    assert status is RunStatus.SUCCESS
+    assert providers.enriched() == []
+    apollo_signal = repo.signals["https://northwindlabs.com"]
+    assert apollo_signal["lead_id"] == str(lead_id)
+    assert "Apollo lookup was skipped" in apollo_signal["raw_text"]
+    assert len(repo.leads) == 1  # Quayside is on do-not-contact
+
+
+def test_apollo_lookup_cap(providers: Providers) -> None:
+    _, repo = run(config(APOLLO_FUNDED, apollo_enrich_per_run=1))
+    assert providers.enriched() == ["northwindlabs.com"]
+    assert sorted(leads_by_domain(repo)) == ["northwindlabs.com"]
+
+
+def test_max_new_per_run(providers: Providers) -> None:
+    _, repo = run(config(FUNDED, HIRING, max_new_per_run=2))
+    assert sorted(leads_by_domain(repo)) == ["brightloop.io", "kelpiehealth.com"]
+
+
+def test_missing_key_fails_that_platform_alone(providers: Providers) -> None:
+    status, repo = run(config(), keys={"prospeo_api_key": "prospeo-test"})
+    assert status is RunStatus.PARTIAL
+    assert providers.paths("apollo") == []
+    assert len(repo.leads) == 3
+    (row,) = repo.runs.values()
+    message = row["errors"][0]["message"]
+    assert message == "APOLLO_API_KEY is not set; the apollo searches were skipped"
+    runs = {r.key: r.status for r in repo.platform_runs}
+    assert runs == {"apollo": RunStatus.FAILED, "prospeo": RunStatus.SUCCESS}
+
+
+def test_dry_run_without_keys_explains_itself(providers: Providers) -> None:
+    status, repo = run(config(), keys={}, dry_run=True)
+    assert providers.requests == []
+    assert status is not RunStatus.SUCCESS
+    assert repo.leads == {}
+
+
+def test_switched_off_platform_is_not_called(providers: Providers) -> None:
+    status, repo = run(config(), switches={"apollo": False, "prospeo": True})
+    assert status is RunStatus.SUCCESS
+    assert providers.paths("apollo") == []
+    assert len(repo.leads) == 3
+
+
+def test_out_of_credits_stops_only_that_platform(providers: Providers) -> None:
+    providers.prospeo_error["company_funding"] = (
+        400,
+        {"error": True, "error_code": "INSUFFICIENT_CREDITS"},
+    )
+    status, repo = run(config())
+    assert status is RunStatus.PARTIAL
+    # The second Prospeo search isn't tried; Apollo carries on.
+    assert providers.paths("prospeo") == ["/search-company"]
+    assert sorted(leads_by_domain(repo)) == ["northwindlabs.com", "quayside.studio"]
+    runs = {r.key: r.status for r in repo.platform_runs}
+    assert runs == {"apollo": RunStatus.SUCCESS, "prospeo": RunStatus.FAILED}
+
+
+def test_plan_required_skips_only_that_search(providers: Providers) -> None:
+    providers.prospeo_error["company_funding"] = (
+        400,
+        {
+            "error": True,
+            "error_code": "PLAN_REQUIRED",
+            "filter_error": "company_funding (STARTER+)",
+        },
+    )
+    status, repo = run(config(FUNDED, HIRING))
+    assert status is RunStatus.PARTIAL
+    assert sorted(leads_by_domain(repo)) == ["brightloop.io", "tidewatergoods.com"]
+    (row,) = repo.runs.values()
+    message = row["errors"][0]["message"]
+    assert message.startswith("saved search failed: Recently funded: Prospeo returned HTTP 400")
+    assert "PLAN_REQUIRED (company_funding (STARTER+))" in message
+
+
+def test_apollo_rejected_key_stops_apollo(providers: Providers) -> None:
+    providers.apollo_error = (
+        401,
+        {"error_details": {"code": "AUTH.AUTHENTICATION.API_KEY_INVALID", "message": "bad key"}},
+    )
+    status, repo = run(config())
+    assert status is RunStatus.PARTIAL
+    assert providers.paths("apollo") == ["/api/v1/mixed_companies/search"]  # not retried
+    assert len(repo.leads) == 3  # Prospeo's
+
+
+def test_invalid_searches_are_reported(providers: Providers) -> None:
+    broken = {"name": "broken", "platform": "linkedin", "filters": {"x": 1}}
+    status, repo = run(config(FUNDED, broken))
+    assert status is RunStatus.PARTIAL
+    assert len(repo.leads) == 2
+    (row,) = repo.runs.values()
+    assert row["errors"][0]["message"].startswith("invalid saved search skipped: broken")

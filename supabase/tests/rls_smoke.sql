@@ -35,8 +35,8 @@ begin
   if (select meetings from public.v_source_performance where source = 'job_posting') <> 1 then
     raise exception 'v_source_performance meetings wrong';
   end if;
-  if (select count(*) from public.v_source_performance) <> 7 then
-    raise exception 'v_source_performance should list all 7 sources';
+  if (select count(*) from public.v_source_performance) <> 8 then
+    raise exception 'v_source_performance should list all 8 sources';
   end if;
   if (select count(*) from public.v_followups_due) <> 1 then
     raise exception 'v_followups_due should have 1 row';
@@ -51,8 +51,8 @@ update public.leads set notes = 'checked' where domain = 'beta.io';
 -- be switched on, and run fields / availability are the agent's alone.
 do $$
 begin
-  if (select count(*) from public.source_platforms) <> 19 then
-    raise exception 'team member should see 19 source platforms';
+  if (select count(*) from public.source_platforms) <> 21 then
+    raise exception 'team member should see 21 source platforms';
   end if;
   update public.source_platforms set enabled = false, updated_by = 'owner@example.com' where key = 'remoteok';
   if (select enabled from public.source_platforms where key = 'remoteok') then

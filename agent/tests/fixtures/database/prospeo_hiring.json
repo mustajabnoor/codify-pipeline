@@ -1,0 +1,35 @@
+{
+  "error": false,
+  "free": false,
+  "results": [
+    {
+      "company": {
+        "company_id": "cccc0000brightloop",
+        "name": "Brightloop",
+        "website": "https://www.brightloop.io",
+        "domain": "brightloop.io",
+        "description_ai": "Brightloop is a patient follow-up platform for small clinics, built on Bubble.",
+        "industry": "Software Development",
+        "employee_range": "11-20",
+        "location": {"country": "United Kingdom", "city": "London"},
+        "technology": {"technology_names": ["Bubble", "Stripe"]},
+        "job_postings": {"active_count": 1, "active_titles": ["Senior React Developer"]}
+      }
+    },
+    {
+      "company": {
+        "company_id": "cccc0000tidewater",
+        "name": "Tidewater Goods",
+        "website": "https://tidewatergoods.com",
+        "domain": "tidewatergoods.com",
+        "description": "Handmade outdoor gear sold online.",
+        "industry": "Retail",
+        "employee_count": 7,
+        "location": {"country": "Canada", "city": "Halifax"},
+        "technology": {"technology_names": ["Shopify", "Klaviyo"]},
+        "job_postings": {"active_count": 1, "active_titles": ["Shopify Developer (contract)"]}
+      }
+    }
+  ],
+  "pagination": {"current_page": 1, "per_page": 25, "total_page": 1, "total_count": 2}
+}

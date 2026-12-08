@@ -8,7 +8,12 @@ import pytest
 from agent.sources.registry import SOURCES
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-SCHEDULED = {"job_posting": "job-posting.yml", "funding": "funding.yml", "social": "social.yml"}
+SCHEDULED = {
+    "job_posting": "job-posting.yml",
+    "funding": "funding.yml",
+    "social": "social.yml",
+    "database_search": "database-search.yml",
+}
 
 
 def read(name: str) -> str:

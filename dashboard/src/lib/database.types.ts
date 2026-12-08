@@ -267,7 +267,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "channel": "email"|"linkedin"|"x"|"reddit_reply"|"whatsapp"|"phone"|"other","email_status": "unverified"|"valid"|"risky"|"catch_all"|"invalid","lead_source": "job_posting"|"funding"|"social"|"tech_stack"|"google_maps"|"product_launch"|"agency_partner","lead_status": "new"|"reviewing"|"approved"|"rejected"|"contacted"|"replied"|"meeting"|"proposal"|"won"|"lost"|"nurture","outreach_status": "draft"|"approved"|"sent"|"replied"|"bounced","reply_category": "interested"|"not_now"|"unsubscribe"|"wrong_person"|"other","run_status": "running"|"success"|"partial"|"failed","service": "mvp"|"saas"|"ai_integration"|"shopify"|"landing_page"|"website_3d"|"bubble"|"white_label"
+            "channel": "email"|"linkedin"|"x"|"reddit_reply"|"whatsapp"|"phone"|"other","email_status": "unverified"|"valid"|"risky"|"catch_all"|"invalid","lead_source": "job_posting"|"funding"|"social"|"tech_stack"|"google_maps"|"product_launch"|"agency_partner"|"database_search","lead_status": "new"|"reviewing"|"approved"|"rejected"|"contacted"|"replied"|"meeting"|"proposal"|"won"|"lost"|"nurture","outreach_status": "draft"|"approved"|"sent"|"replied"|"bounced","reply_category": "interested"|"not_now"|"unsubscribe"|"wrong_person"|"other","run_status": "running"|"success"|"partial"|"failed","service": "mvp"|"saas"|"ai_integration"|"shopify"|"landing_page"|"website_3d"|"bubble"|"white_label"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -383,7 +383,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "channel": ["email", "linkedin", "x", "reddit_reply", "whatsapp", "phone", "other"],"email_status": ["unverified", "valid", "risky", "catch_all", "invalid"],"lead_source": ["job_posting", "funding", "social", "tech_stack", "google_maps", "product_launch", "agency_partner"],"lead_status": ["new", "reviewing", "approved", "rejected", "contacted", "replied", "meeting", "proposal", "won", "lost", "nurture"],"outreach_status": ["draft", "approved", "sent", "replied", "bounced"],"reply_category": ["interested", "not_now", "unsubscribe", "wrong_person", "other"],"run_status": ["running", "success", "partial", "failed"],"service": ["mvp", "saas", "ai_integration", "shopify", "landing_page", "website_3d", "bubble", "white_label"]
+            "channel": ["email", "linkedin", "x", "reddit_reply", "whatsapp", "phone", "other"],"email_status": ["unverified", "valid", "risky", "catch_all", "invalid"],"lead_source": ["job_posting", "funding", "social", "tech_stack", "google_maps", "product_launch", "agency_partner", "database_search"],"lead_status": ["new", "reviewing", "approved", "rejected", "contacted", "replied", "meeting", "proposal", "won", "lost", "nurture"],"outreach_status": ["draft", "approved", "sent", "replied", "bounced"],"reply_category": ["interested", "not_now", "unsubscribe", "wrong_person", "other"],"run_status": ["running", "success", "partial", "failed"],"service": ["mvp", "saas", "ai_integration", "shopify", "landing_page", "website_3d", "bubble", "white_label"]
           }
         }
 } as const

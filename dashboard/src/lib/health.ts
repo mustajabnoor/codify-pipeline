@@ -1,8 +1,24 @@
 import type { Json } from "@/lib/database.types";
 
-// Same rule as the Slack daily summary (agent/summary.py, MISSED_AFTER).
+// Same rule as the Slack daily summary (agent/summary.py, MISSED_AFTER and
+// MISSED_AFTER_BY_SOURCE): a daily source with no run in 26h missed its
+// schedule; weekly sources get a week.
 export const MISSED_AFTER_HOURS = 26;
+export const MISSED_AFTER_HOURS_BY_SOURCE: Record<string, number> = { database_search: 7 * 24 + 2 };
 export const WINDOW_DAYS = 7;
+/** How far back the Health page loads runs: the stats window, or the longest
+ * missed-run window if that's longer. */
+export const FETCH_HOURS = Math.max(WINDOW_DAYS * 24, ...Object.values(MISSED_AFTER_HOURS_BY_SOURCE));
+
+export function missedAfterHours(source: string): number {
+  return MISSED_AFTER_HOURS_BY_SOURCE[source] ?? MISSED_AFTER_HOURS;
+}
+
+/** "26h", or "7 days" for weekly sources. */
+export function missedAfterLabel(source: string): string {
+  const hours = missedAfterHours(source);
+  return hours >= 7 * 24 ? `${Math.floor(hours / 24)} days` : `${hours}h`;
+}
 
 export type RunRow = {
   id: string;
@@ -23,7 +39,7 @@ export type SourceHealth = {
   source: string;
   enabled: boolean;
   last: RunRow | null;
-  /** Enabled, but no run started in the last MISSED_AFTER_HOURS. */
+  /** Enabled, but no run started within its window (missedAfterHours). */
   missed: boolean;
   week: { runs: number; failed: number; leadsNew: number; cost: number };
 };
@@ -34,14 +50,16 @@ export type SourceHealth = {
 export function sourceHealth(runs: RunRow[], enabled: string[], now: Date): SourceHealth[] {
   const sources = new Set([...enabled, ...runs.map((r) => r.source)]);
   sources.delete("fixture");
-  const missedBefore = now.getTime() - MISSED_AFTER_HOURS * 3600_000;
+  const weekStart = now.getTime() - WINDOW_DAYS * 86400_000;
   return [...sources]
     .map((source) => {
-      const own = runs
+      const all = runs
         .filter((r) => r.source === source)
         .sort((a, b) => b.started_at.localeCompare(a.started_at));
-      const last = own[0] ?? null;
+      const last = all[0] ?? null;
+      const own = all.filter((r) => new Date(r.started_at).getTime() >= weekStart);
       const isEnabled = enabled.includes(source);
+      const missedBefore = now.getTime() - missedAfterHours(source) * 3600_000;
       return {
         source,
         enabled: isEnabled,

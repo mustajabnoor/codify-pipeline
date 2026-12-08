@@ -1,5 +1,6 @@
 from agent.core.errors import UnknownSourceError
 from agent.sources.base import Source
+from agent.sources.database import DatabaseSearchSource
 from agent.sources.fixture import FixtureSource
 from agent.sources.funding import FundingNewsSource
 from agent.sources.job_posts import JobPostingsSource
@@ -12,6 +13,7 @@ SOURCES: dict[str, type[Source]] = {
         JobPostingsSource,
         FundingNewsSource,
         SocialListeningSource,
+        DatabaseSearchSource,
     )
 }
 

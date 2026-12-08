@@ -19,6 +19,7 @@ class LeadSource(StrEnum):
     GOOGLE_MAPS = "google_maps"
     PRODUCT_LAUNCH = "product_launch"
     AGENCY_PARTNER = "agency_partner"
+    DATABASE_SEARCH = "database_search"
 
 
 class LeadStatus(StrEnum):

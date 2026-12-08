@@ -1,0 +1,64 @@
+{
+  "error": false,
+  "free": false,
+  "results": [
+    {
+      "company": {
+        "company_id": "cccc0000brightloop",
+        "name": "Brightloop",
+        "website": "https://www.brightloop.io",
+        "domain": "brightloop.io",
+        "description": "Brightloop helps clinics book follow-up appointments by text.",
+        "description_ai": "Brightloop is a patient follow-up platform for small clinics, built on Bubble.",
+        "industry": "Software Development",
+        "employee_count": 14,
+        "employee_range": "11-20",
+        "location": {"country": "United Kingdom", "country_code": "GB", "state": "England", "city": "London"},
+        "founded": 2024,
+        "funding": {
+          "count": 2,
+          "total_funding": 2900000,
+          "latest_funding_date": "2026-11-20T00:00:00",
+          "latest_funding_stage": "Seed",
+          "funding_events": [
+            {"amount": 400000, "amount_printed": "$400K", "raised_at": "2025-03-02T00:00:00", "stage": "Pre seed"},
+            {"amount": 2500000, "amount_printed": "$2.5M", "raised_at": "2026-11-20T00:00:00", "stage": "Seed"}
+          ]
+        },
+        "technology": {"count": 3, "technology_names": ["Bubble", "Stripe", "Google Analytics"]},
+        "job_postings": {"active_count": 1, "active_titles": ["Senior React Developer"]}
+      }
+    },
+    {
+      "company": {
+        "company_id": "cccc0000kelpie",
+        "name": "Kelpie Health",
+        "website": "https://kelpiehealth.com",
+        "domain": "kelpiehealth.com",
+        "description": "Remote physiotherapy programs for employers.",
+        "industry": "Technology, Information and Internet",
+        "employee_count": 38,
+        "employee_range": "21-50",
+        "location": {"country": "Ireland", "city": "Dublin"},
+        "funding": {
+          "latest_funding_date": "2026-11-12T00:00:00",
+          "latest_funding_stage": "Series A",
+          "funding_events": [
+            {"amount": 6000000, "raised_at": "2026-11-12T00:00:00", "stage": "Series A"}
+          ]
+        },
+        "technology": {"technology_names": ["React", "Firebase"]},
+        "job_postings": {"active_count": 0, "active_titles": []}
+      }
+    },
+    {
+      "company": {
+        "company_id": "cccc0000nodomain",
+        "name": "Stealth Startup",
+        "website": null,
+        "domain": null
+      }
+    }
+  ],
+  "pagination": {"current_page": 1, "per_page": 25, "total_page": 1, "total_count": 3}
+}

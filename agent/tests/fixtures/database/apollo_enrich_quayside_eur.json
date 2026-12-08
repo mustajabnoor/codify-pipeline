@@ -1,0 +1,17 @@
+{
+  "organization": {
+    "id": "64a000000000000000000002",
+    "name": "Quayside Studio",
+    "website_url": "http://quayside.studio",
+    "primary_domain": "quayside.studio",
+    "industry": "internet",
+    "estimated_num_employees": 6,
+    "city": "Rotterdam",
+    "country": "Netherlands",
+    "short_description": "Quayside Studio sells booking software for marinas.",
+    "latest_funding_stage": "Pre Seed",
+    "funding_events": [
+      {"id": "f2", "date": "2026-11-18T00:00:00.000+00:00", "type": "Pre Seed", "amount": "500K", "currency": "€"}
+    ]
+  }
+}
