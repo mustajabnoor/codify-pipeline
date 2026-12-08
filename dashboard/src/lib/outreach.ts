@@ -1,3 +1,5 @@
+import type { EmailStatus } from "@/lib/labels";
+
 // Must match SIGN_OFF in agent/core/models.py (a test checks this). The agent
 // appends it to every draft; it carries the opt-out line every draft must have
 // (CLAUDE.md §11), so the editor keeps it fixed below the editable text.
@@ -17,4 +19,45 @@ export function withSignOff(body: string): string {
 
 export function wordCount(text: string): number {
   return text.trim() ? text.trim().split(/\s+/).length : 0;
+}
+
+export type Recipient = {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  email_status: EmailStatus;
+  is_primary: boolean;
+};
+
+/** Who an email draft goes to: the contact the draft was written for if it
+ * has an email, else the primary contact, else the first contact with one. */
+export function pickRecipient<C extends Recipient>(contacts: C[], contactId: string | null): C | null {
+  const withEmail = contacts.filter((c) => c.email?.trim());
+  return (
+    withEmail.find((c) => c.id === contactId) ?? withEmail.find((c) => c.is_primary) ?? withEmail[0] ?? null
+  );
+}
+
+/** Why an email can't be sent to this contact yet: `blocked` can't be
+ * overridden; `confirm` needs "Send anyway". Null when it can go. */
+export type SendCheck = { kind: "blocked" | "confirm"; reason: string } | null;
+
+export function sendCheck(recipient: Pick<Recipient, "email" | "email_status"> | null, sendAnyway = false): SendCheck {
+  if (!recipient?.email?.trim()) return { kind: "blocked", reason: "No contact with an email address." };
+  switch (recipient.email_status) {
+    case "invalid":
+      return { kind: "blocked", reason: "The verifier rejected this address." };
+    case "risky":
+      return sendAnyway ? null : { kind: "confirm", reason: "The verifier couldn't confirm this address (risky)." };
+    case "unverified":
+      return sendAnyway ? null : { kind: "confirm", reason: "This address hasn't been verified." };
+    case "valid":
+    case "catch_all":
+      return null;
+  }
+}
+
+/** The domain of an email address, lowercase. */
+export function emailDomain(email: string): string {
+  return email.trim().toLowerCase().split("@").pop() ?? "";
 }

@@ -8,6 +8,7 @@ import { EmailDot, ScoreBadge, StatusBadge } from "@/components/lead-badges";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireMember } from "@/lib/auth";
+import { gmailConfig } from "@/lib/gmail";
 import {
   EMAIL_STATUS_LABELS,
   formatDate,
@@ -18,11 +19,11 @@ import {
 } from "@/lib/labels";
 import { getLead, type LeadDetail } from "@/lib/leads/detail";
 import { enrichmentSummary, signalFacts } from "@/lib/leads/signals";
-import { draftBody } from "@/lib/outreach";
+import { draftBody, pickRecipient } from "@/lib/outreach";
 import { createClient } from "@/lib/supabase/server";
 
 import { LeadDetailsForm } from "./lead-details-form";
-import { LeadReview, type ReviewDraft } from "./lead-review";
+import { LeadReview, type ReviewDraft, type SendSetup } from "./lead-review";
 
 export const metadata: Metadata = { title: "Lead" };
 
@@ -56,8 +57,27 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
         aiBody: draftBody(latest.draft_body),
         edited: latest.final_body !== null,
         editable: latest.status === "draft" || latest.status === "approved",
+        sent: latest.sent_at
+          ? {
+              at: formatDateTime(latest.sent_at),
+              via: latest.sent_via === "gmail" ? "Gmail" : latest.sent_via,
+              to: latest.sent_to,
+              // Claimed but Gmail never confirmed it (see sendEmail).
+              unconfirmed: latest.sent_via !== null && latest.provider_message_id === null,
+            }
+          : null,
       }
     : null;
+  // Email drafts can be sent from here once approved (CLAUDE.md §11).
+  const gmail = gmailConfig();
+  const recipient = latest?.channel === "email" ? pickRecipient(lead.contacts, latest.contact_id) : null;
+  const send: SendSetup | null =
+    latest?.channel === "email"
+      ? {
+          from: gmail ? `${gmail.senderName} <${gmail.sender}>` : null,
+          to: recipient && { name: recipient.full_name, email: recipient.email!, status: recipient.email_status },
+        }
+      : null;
 
   return (
     <div className="space-y-4">
@@ -85,7 +105,7 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <LeadReview key={latest?.id ?? "none"} leadId={lead.id} status={lead.status} draft={draft} />
+          <LeadReview key={latest?.id ?? "none"} leadId={lead.id} status={lead.status} draft={draft} send={send} />
           <Assessment lead={lead} />
           <Signals signals={lead.signals} />
         </div>

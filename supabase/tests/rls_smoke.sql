@@ -47,6 +47,26 @@ begin
 end;
 $$;
 update public.leads set notes = 'checked' where domain = 'beta.io';
+-- Sending: a team member claims an approved draft and records where it went.
+insert into public.outreach (lead_id, channel, subject, draft_body, status)
+select id, 'email', 'Hi', 'Body', 'approved' from public.leads where domain = 'beta.io';
+do $$
+begin
+  update public.outreach set status = 'sent', sent_at = now(), sent_via = 'gmail',
+    sent_from = 'hello@example.com', sent_to = 'dana@beta.io'
+  where status = 'approved';
+  update public.outreach set provider_message_id = 'm1', provider_thread_id = 't1' where status = 'sent';
+  if (select count(*) from public.outreach where provider_thread_id = 't1') <> 1 then
+    raise exception 'team member should record a sent email';
+  end if;
+  begin
+    update public.outreach set sent_via = 'pigeon';
+    raise exception 'unknown sent_via should have failed';
+  exception when check_violation then
+    null;
+  end;
+end;
+$$;
 -- Source platform switches: available ones can be flipped, planned ones can't
 -- be switched on, and run fields / availability are the agent's alone.
 do $$
