@@ -1,18 +1,19 @@
 "use client";
 
-import { Check, Copy, X } from "lucide-react";
+import { Check, Copy, Send, X } from "lucide-react";
 import { useState, useTransition } from "react";
 
+import { EmailDot } from "@/components/lead-badges";
 import { NativeSelect } from "@/components/native-select";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { LEAD_STATUSES, type LeadStatus, STATUS_LABELS } from "@/lib/labels";
-import { DRAFT_MAX_WORDS, SIGN_OFF, wordCount } from "@/lib/outreach";
+import { EMAIL_STATUS_LABELS, type EmailStatus, LEAD_STATUSES, type LeadStatus, STATUS_LABELS } from "@/lib/labels";
+import { DRAFT_MAX_WORDS, SIGN_OFF, sendCheck, wordCount } from "@/lib/outreach";
 
-import { type ActionResult, saveDraft, setStatus } from "./actions";
+import { type ActionResult, saveDraft, sendEmail, setStatus } from "./actions";
 
 export type ReviewDraft = {
   id: string;
@@ -23,15 +24,35 @@ export type ReviewDraft = {
   aiBody: string; // the agent's original, sign-off removed
   edited: boolean;
   editable: boolean;
+  sent: { at: string; via: string | null; to: string | null; unconfirmed: boolean } | null;
+};
+
+/** For email drafts: who it would go from and to. `from` is null while Gmail
+ * isn't set up. */
+export type SendSetup = {
+  from: string | null;
+  to: { name: string | null; email: string; status: EmailStatus } | null;
 };
 
 /** Approve / reject / status, plus the draft editor. They share state so
  * approving with unsaved edits saves them first. */
-export function LeadReview({ leadId, status, draft }: { leadId: string; status: LeadStatus; draft: ReviewDraft | null }) {
+export function LeadReview({
+  leadId,
+  status,
+  draft,
+  send,
+}: {
+  leadId: string;
+  status: LeadStatus;
+  draft: ReviewDraft | null;
+  send: SendSetup | null;
+}) {
   const [subject, setSubject] = useState(draft?.subject ?? "");
   const [body, setBody] = useState(draft?.body ?? "");
   const [result, setResult] = useState<ActionResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [sentNow, setSentNow] = useState(false);
   const [pending, startTransition] = useTransition();
 
   // Compared trimmed: that is how a draft is saved.
@@ -42,8 +63,31 @@ export function LeadReview({ leadId, status, draft }: { leadId: string; status: 
   const act = (work: () => Promise<ActionResult>) =>
     startTransition(async () => {
       setResult(null);
+      setSentNow(false);
       setResult(await work());
     });
+
+  // Send: approved email drafts only, always after a confirm step.
+  const sendable = Boolean(draft && send && draft.status === "approved" && draft.channel === "email");
+  const check = sendCheck(send?.to ? { email: send.to.email, email_status: send.to.status } : null);
+  const sendDisabledReason = !send?.from
+    ? "Gmail isn't set up yet (dashboard/README.md)."
+    : check?.kind === "blocked"
+      ? check.reason
+      : !subject.trim()
+        ? "Add a subject first."
+        : null;
+
+  function doSend(sendAnyway: boolean) {
+    if (!draft) return;
+    startTransition(async () => {
+      setResult(null);
+      const outcome = await sendEmail(leadId, draft.id, { edits, sendAnyway });
+      setResult(outcome);
+      setSentNow(outcome.ok);
+      if (outcome.ok) setConfirming(false);
+    });
+  }
 
   async function copy() {
     const text = `${subject ? `Subject: ${subject}\n\n` : ""}${body.trim()}\n\n${SIGN_OFF}`;
@@ -56,7 +100,9 @@ export function LeadReview({ leadId, status, draft }: { leadId: string; status: 
     <Card>
       <CardHeader>
         <CardTitle>Review</CardTitle>
-        <CardDescription>Approving marks the lead and its draft as ready. Nothing is sent from here.</CardDescription>
+        <CardDescription>
+          Approving marks the lead and its draft as ready. Emails are sent only when you press Send and confirm.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="flex flex-wrap items-end gap-2">
@@ -93,10 +139,71 @@ export function LeadReview({ leadId, status, draft }: { leadId: string; status: 
                 Draft · {draft.channel.replace("_", " ")} · {draft.status}
                 {draft.edited && <span className="font-normal text-muted-foreground"> · edited</span>}
               </span>
-              <Button variant="ghost" size="sm" onClick={copy}>
-                <Copy /> {copied ? "Copied" : "Copy"}
-              </Button>
+              <div className="flex gap-1">
+                <Button variant="ghost" size="sm" onClick={copy}>
+                  <Copy /> {copied ? "Copied" : "Copy"}
+                </Button>
+                {sendable && !confirming && (
+                  <Button
+                    size="sm"
+                    disabled={pending || Boolean(sendDisabledReason)}
+                    title={sendDisabledReason ?? undefined}
+                    onClick={() => {
+                      setResult(null);
+                      setConfirming(true);
+                    }}
+                  >
+                    <Send /> {dirty ? "Save & send" : "Send"}
+                  </Button>
+                )}
+              </div>
             </div>
+            {sendable && sendDisabledReason && (
+              <p className="text-xs text-muted-foreground">Can&apos;t send: {sendDisabledReason}</p>
+            )}
+            {draft.sent && (
+              <p className={draft.sent.unconfirmed ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                Sent {draft.sent.at}
+                {draft.sent.via && ` via ${draft.sent.via}`}
+                {draft.sent.to && ` to ${draft.sent.to}`}
+                {draft.sent.unconfirmed && " · not confirmed by Gmail: check the Sent folder before sending again"}
+              </p>
+            )}
+            {confirming && send?.to && send.from && (
+              <div role="alertdialog" aria-label="Send this email?" className="space-y-3 rounded-md border p-3 text-sm">
+                <p className="font-medium">Send this email now?</p>
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                  <dt className="text-muted-foreground">From</dt>
+                  <dd className="min-w-0 break-words">{send.from}</dd>
+                  <dt className="text-muted-foreground">To</dt>
+                  <dd className="flex min-w-0 items-center gap-1.5 break-all">
+                    <EmailDot status={send.to.status} />
+                    {send.to.name ? `${send.to.name} <${send.to.email}>` : send.to.email}
+                    <span className="text-xs text-muted-foreground">{EMAIL_STATUS_LABELS[send.to.status]}</span>
+                  </dd>
+                  <dt className="text-muted-foreground">Subject</dt>
+                  <dd className="min-w-0 break-words">{subject.trim()}</dd>
+                </dl>
+                <p className="text-xs text-muted-foreground">
+                  {dirty && "Your edits are saved first. "}The sign-off with the opt-out line is added.
+                </p>
+                {check?.kind === "confirm" && <p className="text-destructive">{check.reason}</p>}
+                <div className="flex gap-2">
+                  {check?.kind === "confirm" ? (
+                    <Button variant="destructive" disabled={pending} onClick={() => doSend(true)}>
+                      <Send /> Send anyway
+                    </Button>
+                  ) : (
+                    <Button disabled={pending} onClick={() => doSend(false)}>
+                      <Send /> {pending ? "Sending…" : "Send now"}
+                    </Button>
+                  )}
+                  <Button variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="subject">Subject</Label>
               <Input
@@ -157,7 +264,7 @@ export function LeadReview({ leadId, status, draft }: { leadId: string; status: 
 
         {result && (
           <p role="status" className={result.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>
-            {result.ok ? "Saved." : result.error}
+            {result.ok ? (sentNow ? "Sent." : "Saved.") : result.error}
           </p>
         )}
       </CardContent>
