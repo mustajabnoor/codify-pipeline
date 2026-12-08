@@ -37,6 +37,8 @@ def test_shared_run_step() -> None:
         "SUPABASE_SERVICE_ROLE_KEY",
         "ANTHROPIC_API_KEY",
         "SLACK_WEBHOOK_URL",
+        "APOLLO_API_KEY",
+        "PROSPEO_API_KEY",
         "HUNTER_API_KEY",
         "MILLIONVERIFIER_API_KEY",
     ):

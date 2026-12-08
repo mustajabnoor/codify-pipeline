@@ -13,7 +13,7 @@ See [CLAUDE.md](CLAUDE.md) for the full product and technical brief.
 agent/        Python collector (python -m agent run <source> [--dry-run])
   core/       config, models, normalize, dedupe, db, runs, pipeline, http, text
   sources/    one module per source (job_posts.py, ...), registry.py, fixture.py (dev only)
-  enrich/     contact finding (Hunter) + email verification (MillionVerifier)
+  enrich/     contact finding (Apollo, Prospeo, Hunter) + email verification (MillionVerifier)
   ai/         Claude client, versioned prompts, extract -> score -> draft
   tests/
 dashboard/    Next.js app: lead review (see dashboard/README.md)
@@ -72,10 +72,12 @@ uv run python -m agent run job_posting --dry-run --no-ai
 
 Drafts may only cite proof points listed in `agent/ai/prompts/company_profile.md`.
 
-Leads scoring 6+ get a decision-maker's email from Hunter.io, verified by
-MillionVerifier (`HUNTER_API_KEY`, `MILLIONVERIFIER_API_KEY`; at most 10
-lookups per run). Real runs do this whenever the Hunter key is set; dry runs
-only with `--enrich`, so trying out a source spends no credits:
+Leads scoring 6+ get a decision-maker's email from Apollo, Prospeo or
+Hunter.io (asked in that order, each only with its key: `APOLLO_API_KEY`,
+`PROSPEO_API_KEY`, `HUNTER_API_KEY`; each has its own lookup cap per run),
+verified by MillionVerifier (`MILLIONVERIFIER_API_KEY`). Real runs do this
+whenever one of the provider keys is set; dry runs only with `--enrich`, so
+trying out a source spends no credits:
 
 ```bash
 uv run python -m agent run job_posting --dry-run --enrich
@@ -105,7 +107,8 @@ alert. To run a source by hand: GitHub → **Actions** → pick the workflow →
 The workflows need these repository secrets (Settings → Secrets and variables
 → Actions), with **pipeline-prod** values: `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`, and for
-contact finding `HUNTER_API_KEY` and `MILLIONVERIFIER_API_KEY`.
+contact finding `APOLLO_API_KEY`, `PROSPEO_API_KEY`, `HUNTER_API_KEY` and
+`MILLIONVERIFIER_API_KEY`.
 
 Preview the daily summary without posting it:
 

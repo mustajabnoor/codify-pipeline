@@ -32,15 +32,31 @@ export function signalFacts(metadata: unknown): [string, string][] {
   return facts;
 }
 
+const PROVIDERS: Record<string, string> = { apollo: "Apollo", prospeo: "Prospeo", hunter: "Hunter" };
+
+function providerName(value: unknown): string {
+  // Signals enriched before Apollo and Prospeo were added only used Hunter.
+  return typeof value === "string" ? (PROVIDERS[value] ?? value) : "Hunter";
+}
+
 /** One line on what the contact search did for this signal, if it ran. */
 export function enrichmentSummary(metadata: unknown): string | null {
   const e = (metadata as Metadata | null)?.enrichment as Metadata | undefined;
   if (!e || typeof e !== "object") return null;
   if (typeof e.skipped === "string") return `Contact search skipped: ${e.skipped}.`;
-  if (typeof e.error === "string") return `Contact search failed: ${e.error}`;
+  const attempts = Array.isArray(e.attempts) ? (e.attempts as Metadata[]) : [];
+  const asked = attempts.map((a) => providerName(a?.provider));
+  if (typeof e.error === "string") {
+    return `Contact search failed${asked.length ? ` (${asked.join(", ")})` : ""}: ${e.error}`;
+  }
   const via = e.method === "email_finder" ? "by name" : "by domain";
   const verified = e.verified && typeof e.verified === "object" ? Object.entries(e.verified as Metadata) : [];
   const checks = verified.map(([email, verdict]) => `${email}: ${verdict}`).join(", ");
-  if (e.found) return `Contact found ${via} (Hunter)${checks ? `; verified ${checks}` : ""}.`;
-  return `No contact found ${via} (Hunter)${checks ? `; tried ${checks}` : ""}.`;
+  if (e.found) {
+    const before = asked.slice(0, -1);
+    const who = providerName(e.provider) + (before.length ? `, after ${before.join(", ")}` : "");
+    return `Contact found ${via} (${who})${checks ? `; verified ${checks}` : ""}.`;
+  }
+  const who = asked.length ? asked.join(", ") : providerName(e.provider);
+  return `No contact found (${who})${checks ? `; tried ${checks}` : ""}.`;
 }

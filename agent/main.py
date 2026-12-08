@@ -22,8 +22,8 @@ from agent.core.models import RunError, RunStats, RunStatus
 from agent.core.pipeline import Assess, process_candidate
 from agent.core.runs import RunRecorder
 from agent.core.slack import SlackNotifier
-from agent.enrich.enricher import Enricher
-from agent.enrich.providers import Hunter, MillionVerifier
+from agent.enrich.enricher import PROVIDER_ORDER, Enricher
+from agent.enrich.providers import Apollo, ContactFinder, Hunter, MillionVerifier, Prospeo
 from agent.sources.base import Source
 from agent.sources.registry import SOURCES, get_source
 from agent.summary import build_summary, summary_payload
@@ -47,18 +47,35 @@ def build_repository(settings: Settings, *, dry_run: bool) -> Repository:
     return DryRunRepository()
 
 
+# Contact finders by name, with the setting holding each one's key.
+FINDERS: dict[str, tuple[str, Callable[[str], ContactFinder]]] = {
+    "apollo": ("apollo_api_key", Apollo),
+    "prospeo": ("prospeo_api_key", Prospeo),
+    "hunter": ("hunter_api_key", Hunter),
+}
+
+
 def build_enricher(
     settings: Settings, repo: Repository, run: RunRecorder, *, dry_run: bool, enrich: bool
 ) -> Enricher | None:
-    """Contact finding for scored leads. Real runs enrich when HUNTER_API_KEY is
-    set; dry runs only with --enrich, so testing a source spends no credits."""
+    """Contact finding for scored leads, with every provider that has a key
+    (APOLLO_API_KEY, PROSPEO_API_KEY, HUNTER_API_KEY), tried in PROVIDER_ORDER.
+    Dry runs only enrich with --enrich, so testing a source spends no credits."""
     if dry_run and not enrich:
         log.info("dry run: no contact search (add --enrich to spend lookup credits)")
         return None
-    if settings.missing("hunter_api_key"):
-        log.warning("enrichment off: missing HUNTER_API_KEY; leads are saved without contacts")
+    finders: list[ContactFinder] = []
+    for name in PROVIDER_ORDER:
+        field, make = FINDERS[name]
+        if settings.missing(field):
+            continue
+        key = getattr(settings, field)
+        finders.append(make(key.get_secret_value()))
+    if not finders:
+        names = ", ".join(settings.missing(*(field for field, _ in FINDERS.values())))
+        log.warning("enrichment off: missing %s; leads are saved without contacts", names)
         return None
-    assert settings.hunter_api_key
+    log.info("contact search: %s", " > ".join(f.name for f in finders))
     verifier = None
     if settings.missing("millionverifier_api_key"):
         log.warning("verification off: missing MILLIONVERIFIER_API_KEY; emails stay unverified")
@@ -66,7 +83,7 @@ def build_enricher(
         assert settings.millionverifier_api_key
         verifier = MillionVerifier(settings.millionverifier_api_key.get_secret_value())
     return Enricher(
-        Hunter(settings.hunter_api_key.get_secret_value()),
+        finders,
         verifier,
         is_blocked=lambda email: repo.is_do_not_contact(domains=[], emails=[email]),
         report_error=run.record_error,

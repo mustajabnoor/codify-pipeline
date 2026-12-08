@@ -2,7 +2,7 @@
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -45,7 +45,7 @@ def request_with_retry(
     method: str,
     url: str,
     *,
-    params: dict[str, str] | None = None,
+    params: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
     json: Any = None,
     label: str | None = None,
     attempts: int = MAX_ATTEMPTS,

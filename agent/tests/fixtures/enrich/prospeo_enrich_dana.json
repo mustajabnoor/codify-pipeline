@@ -1,0 +1,22 @@
+{
+  "error": false,
+  "free_enrichment": false,
+  "person": {
+    "person_id": "aaaa00000000000000000002",
+    "first_name": "Dana",
+    "last_name": "Lee",
+    "full_name": "Dana Lee",
+    "linkedin_url": "https://www.linkedin.com/in/dana-lee-example",
+    "current_job_title": "Co-Founder & CEO",
+    "current_job_key": null,
+    "headline": "Co-Founder & CEO at Acme",
+    "job_history": [
+      {"title": "Co-Founder & CEO", "company_name": "Acme", "current": true, "start_year": 2023, "start_month": 2, "end_year": null, "end_month": null, "duration_in_months": 33, "departments": ["Founder", "Chief Executive"], "seniority": "C-Suite", "company_id": "cccc00000000000000000001", "job_key": "1001"}
+    ],
+    "mobile": {"status": "VERIFIED", "revealed": false, "mobile": "+1 415-3**-****"},
+    "email": {"status": "VERIFIED", "revealed": true, "email": "dana@acme.com", "verification_method": "SMTP", "email_mx_provider": "Google"},
+    "location": {"country": "United States", "country_code": "US", "state": null, "city": null},
+    "skills": []
+  },
+  "company": {"company_id": "cccc00000000000000000001", "name": "Acme", "website": "https://acme.com", "domain": "acme.com"}
+}

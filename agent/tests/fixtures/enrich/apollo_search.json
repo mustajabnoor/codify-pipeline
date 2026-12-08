@@ -1,0 +1,44 @@
+{
+  "total_entries": 3,
+  "people": [
+    {
+      "id": "6650a1b2c3d4e5f6a7b8c901",
+      "first_name": "Sam",
+      "last_name_obfuscated": "Or***z",
+      "title": "Head of Engineering",
+      "last_refreshed_at": "2026-11-20T10:00:00.000+00:00",
+      "has_email": true,
+      "has_city": true,
+      "has_state": false,
+      "has_country": true,
+      "has_direct_phone": "Maybe: Apollo is still verifying",
+      "organization": {"name": "Acme", "has_industry": true, "has_phone": false}
+    },
+    {
+      "id": "6650a1b2c3d4e5f6a7b8c902",
+      "first_name": "Dana",
+      "last_name_obfuscated": "L***e",
+      "title": "Co-Founder & CEO",
+      "last_refreshed_at": "2026-11-20T10:00:00.000+00:00",
+      "has_email": true,
+      "has_city": true,
+      "has_state": false,
+      "has_country": true,
+      "has_direct_phone": "Yes",
+      "organization": {"name": "Acme", "has_industry": true, "has_phone": false}
+    },
+    {
+      "id": "6650a1b2c3d4e5f6a7b8c903",
+      "first_name": "Kim",
+      "last_name_obfuscated": "Ch***n",
+      "title": "Chief Operating Officer",
+      "last_refreshed_at": "2026-11-20T10:00:00.000+00:00",
+      "has_email": false,
+      "has_city": true,
+      "has_state": false,
+      "has_country": true,
+      "has_direct_phone": "No",
+      "organization": {"name": "Acme", "has_industry": true, "has_phone": false}
+    }
+  ]
+}
