@@ -19,6 +19,7 @@ PLATFORM_HOSTS: dict[str, str] = {
     "techfundingnews.com": "tech_funding_news",
     "news.crunchbase.com": "crunchbase_news",
     "reddit.com": "reddit",
+    "producthunt.com": "product_hunt",
 }
 
 # Longest host first, so news.crunchbase.com wins over a crunchbase.com entry.

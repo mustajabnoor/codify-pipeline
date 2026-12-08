@@ -32,6 +32,8 @@ jobs:
       PROSPEO_API_KEY: ${{ secrets.PROSPEO_API_KEY }}
       HUNTER_API_KEY: ${{ secrets.HUNTER_API_KEY }}
       MILLIONVERIFIER_API_KEY: ${{ secrets.MILLIONVERIFIER_API_KEY }}
+      # Product launches; unused while Product Hunt is locked (CLAUDE.md §4).
+      PRODUCTHUNT_TOKEN: ${{ secrets.PRODUCTHUNT_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

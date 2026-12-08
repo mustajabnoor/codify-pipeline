@@ -63,7 +63,7 @@ README.md
 | 3 | **Social listening** | Public post asking for a developer/agency or describing a broken app | Reddit (public RSS for now; API once keys are approved) — r/forhire, r/startups, r/SaaS, r/Entrepreneur, r/Bubble, r/lovable, r/SideProject; F5Bot alerts, Indie Hackers later | Every 4 hours |
 | 4 | **Tech-stack detection** | Site on Bubble / Shopify / WordPress that is slow or broken | BuiltWith / Wappalyzer / Store Leads lists + Google PageSpeed Insights API | Weekly batch |
 | 5 | **Google Maps** | Local business with no website or a broken/outdated one | Google Places API or Apify Google Maps scraper, by city + category | Weekly |
-| 6 | **Product launches** | New product launched, founder likely needs help scaling/fixing | Product Hunt API (GraphQL), BetaList feed | Daily |
+| 6 | **Product launches** | New product launched, founder likely needs help scaling/fixing | Product Hunt API (GraphQL), **locked** until Product Hunt allows commercial use (§5). BetaList dropped: its terms forbid commercial use | Daily |
 | 7 | **Agency partners** | Marketing/design agency with no development service | Clutch + Google Maps searches; check service list on their site | Weekly |
 | 8 | **Database search** | Company matching a saved search: recently funded, hiring developers, on Bubble / Shopify, growing fast | Apollo and Prospeo company search APIs (B2B databases) | Weekly |
 
@@ -112,6 +112,14 @@ Enrichment runs after scoring (not before) so rejects and weak leads spend no lo
   - A company matched by several searches of a platform is one candidate whose signal lists them all; company facts come from the provider (funding amounts in USD only), so the AI extract step is skipped (`metadata.ai_prompts.extract = "provider_data"`). At most `max_new_per_run` (25) new companies per platform and run.
   - The signal's `source_url` is the company's site (`https://<domain>`): neither provider has a public company page, so a company gets one database-search signal, from whichever platform found it first; the provider's id is in `metadata.provider_id`.
   - A platform switched on without its key fails alone; a rejected key, used-up credits or a rate limit stops that platform for the run; Prospeo's `PLAN_REQUIRED` / `INVALID_FILTERS` fail only that search. Both platforms ship switched off. The Apollo/Prospeo HTTP and error handling is shared with contact finding (`agent/core/b2b.py`).
+- **Product launches (Product Hunt)** (`agent/sources/launches.py`): built and tested with fixtures, but **locked**. Product Hunt's API terms forbid commercial use unless Product Hunt agrees (hello@producthunt.com), so `product_hunt` stays `available = false` until it does; the migration `20261211090000_product_launches.sql` gives the one-line unlock. Until then the daily run is a no-op.
+  - The collector reads Product Hunt only when its switch is known to be on, so a dry run without a database doesn't call it.
+  - One GraphQL query per run: `posts(order: NEWEST, postedAfter: now - lookback_hours)`, pages of 20, up to 5 pages, with `PRODUCTHUNT_TOKEN` as a bearer token.
+  - Filters before any lookup or AI call: `topics` (name or slug; empty keeps all), `exclude_keywords`, `min_votes`, and post URLs already stored. At most `max_posts` (20) new posts per run.
+  - A post's `website` is a Product Hunt redirect. For new posts only, it is requested without following redirects (up to 3 hops, `request_delay_seconds` apart), and the first Location on a company domain becomes the lead's website. With no such redirect the lead has no domain and dedupes on the post URL. The token is sent to the API only, never to those sites.
+  - The lead is named after the product. The signal text holds the tagline, votes, topics, the site, the makers the API doesn't redact and the description, so the AI extract step can name a founder for the contact search.
+  - A missing or rejected token, a 429 or a GraphQL error stops Product Hunt for the run. A failed website lookup saves the lead without a domain and records an error.
+  - BetaList was dropped: its terms allow its pages for "personal, non-commercial transitory viewing" only. It stays unavailable.
 - **Domain normalization** drops platform hosts (reddit.com, linkedin.com, github.com, producthunt.com, job-board / ATS hosts like greenhouse.io, …) so a link to them never becomes a company domain; customer subdomains on hosting platforms (`acme.myshopify.com`) are kept. List lives in `agent/core/normalize.py`.
 
 ## 6. AI steps (Claude API)
@@ -223,11 +231,12 @@ Current schedule (cron in UTC → Asia/Karachi):
 | `funding.yml` | `30 3 * * *` | 08:30 | `python -m agent run funding` |
 | `social.yml` | `17 */4 * * *` | every 4h at :17 (04:17, 08:17, …) | `python -m agent run social` |
 | `database-search.yml` | `45 2 * * 1` | Monday 07:45 | `python -m agent run database_search` |
+| `product-launch.yml` | `45 3 * * *` | 08:45 | `python -m agent run product_launch` (no-op while Product Hunt is locked) |
 | `daily-summary.yml` | `15 4 * * *` | 09:15 | `python -m agent summary` |
 
 - Source workflows call the shared `run-source.yml` (`workflow_call`); a new source only needs a small caller file with its cron and a `concurrency` group. Manual runs have a `dry_run` checkbox.
 - **GitHub cron is the source of truth** for when a source runs; `source_configs.schedule` is informational until the dashboard's "Run now" (Phase 3) triggers workflows. `enabled = false` in `source_configs` still makes a scheduled run a no-op, and so does switching every platform of a source off.
-- Required GitHub Actions secrets (prod values): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`. Enrichment: `APOLLO_API_KEY`, `PROSPEO_API_KEY`, `HUNTER_API_KEY`, `MILLIONVERIFIER_API_KEY` (optional; without them leads are saved with no contact / unverified emails). Database search needs `APOLLO_API_KEY` / `PROSPEO_API_KEY` for its platforms.
+- Required GitHub Actions secrets (prod values): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`. Enrichment: `APOLLO_API_KEY`, `PROSPEO_API_KEY`, `HUNTER_API_KEY`, `MILLIONVERIFIER_API_KEY` (optional; without them leads are saved with no contact / unverified emails). Database search needs `APOLLO_API_KEY` / `PROSPEO_API_KEY` for its platforms. Product launches needs `PRODUCTHUNT_TOKEN`, once Product Hunt is unlocked.
 - **Slack alerts** (`agent/core/slack.py`): a real run that ends `failed` or `partial` (or can't start, e.g. missing secrets) posts one alert with counts, the first 5 errors and a link to the Actions run. Successful and dry runs post nothing. Posting never raises, and the webhook URL is never logged.
 - **Daily summary** (`agent/summary.py`): new leads in the last 24h per source, 8+ count, auto-rejected count, top 5 leads, last run per enabled source (flagged when a source hasn't run in 26h, or 7 days + 2h for weekly ones like database search; sources switched off or paused aren't), follow-ups due and AI cost. While Claude AI is off it says so. A quiet day still posts, so silence means the summary itself failed. `python -m agent summary --dry-run` prints the message instead of posting it.
 
@@ -249,7 +258,7 @@ GOOGLE_PLACES_API_KEY=
 REDDIT_CLIENT_ID=                 # not used yet: social reads public RSS until API access is approved
 REDDIT_CLIENT_SECRET=
 REDDIT_USER_AGENT=
-PRODUCTHUNT_TOKEN=
+PRODUCTHUNT_TOKEN=                # Product Hunt developer token; unused while Product Hunt is locked (§5)
 SLACK_WEBHOOK_URL=                # Slack Incoming Webhook for the alerts channel
 GMAIL_CLIENT_ID=                  # dashboard server only (Vercel Production): the Send button
 GMAIL_CLIENT_SECRET=
@@ -296,6 +305,7 @@ Two dev and prod Supabase projects exist: **pipeline-dev** (Claude Code cloud se
   - 4.2 Apollo + Prospeo as contact finders next to Hunter (done; built from the providers' API docs and tested with fixtures, not yet checked live: do a `--dry-run --enrich` run once `APOLLO_API_KEY` / `PROSPEO_API_KEY` are set)
   - 4.3 Apollo + Prospeo as lead sources: database search, weekly (done; migrations `20261208090000_database_search_enum.sql` and `20261208090100_database_search.sql` must be applied to dev and prod before the code runs. Built from the providers' API docs and tested with fixtures, not yet checked live: the default searches' Prospeo location / technology names and Apollo technology uids may need adjusting after a first manual dry run with keys)
   - 4.4 Send button on lead detail (approved drafts only, human click), replacing the Instantly/Smartlead export planned for Phase 5: Gmail (done; migration `20261209090000_outreach_sending.sql`) and Apollo sequences with the Settings page choosing the sender (done; migration `20261210090000_email_sender.sql`). Apply both migrations to dev and prod first. Tested with mocked Gmail / Apollo answers, not yet sent live: needs the `GMAIL_*` / `APOLLO_API_KEY` settings in Vercel Production and the Apollo sequence set up, see `dashboard/README.md`.
+  - 4.5 Product launches: Product Hunt collector (done, but **locked**: its API terms forbid commercial use, so the platform stays unavailable until Product Hunt agrees in writing; email hello@producthunt.com, then add `PRODUCTHUNT_TOKEN` as a GitHub secret and unlock it with a one-line migration). BetaList dropped (its terms forbid commercial use). Migration `20261211090000_product_launches.sql` (default config, daily schedule); apply to dev and prod. Built from Product Hunt's published GraphQL schema and tested with fixtures, never called live.
 - **Phase 5 — Outreach:** reply import from Gmail (by `provider_thread_id`) + AI reply categorization, follow-up reminders, source performance view.
 
 ## 13. How Claude should work in this repo

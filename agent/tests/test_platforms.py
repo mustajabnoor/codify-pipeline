@@ -24,6 +24,9 @@ from .test_job_posts import REMOTEOK_JSON, WWR_FEED, WWR_RSS, config, mock_trans
 from .test_job_posts import feeds as feeds  # fixture
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+# Read by a collector but kept unavailable until we may use them: Product
+# Hunt's API terms forbid commercial use without its permission.
+LOCKED = {"product_hunt"}
 # ('key', 'source', 'Name', available, enabled, needs_ai, sort_order)
 _ROW = re.compile(r"\('([a-z0-9_]+)',\s*'([a-z_]+)',\s*'[^']+',\s*(true|false),")
 
@@ -55,6 +58,8 @@ def test_platform_for_url() -> None:
     assert platform_for_url("https://news.crunchbase.com/feed/") == "crunchbase_news"
     assert platform_for_url("https://WeWorkRemotely.com/categories/x.rss") == "weworkremotely"
     assert platform_for_url("https://www.reddit.com/r/forhire/new/.rss") == "reddit"
+    assert platform_for_url("https://api.producthunt.com/v2/api/graphql") == "product_hunt"
+    assert platform_for_url("https://www.producthunt.com/posts/x") == "product_hunt"
     assert platform_for_url("https://crunchbase.com/feed/") is None
     assert platform_for_url("https://feeds.example.com/x.rss") is None
 
@@ -64,8 +69,11 @@ def test_code_and_migration_agree() -> None:
     assert len(rows) == 21
     assert set(PLATFORM_HOSTS.values()) <= set(rows)
     collected = {key: cls.name for cls in SOURCES.values() for key in cls.platforms}
-    # Exactly the platforms a collector reads are marked available, under its source.
-    assert {key for key, (_, available) in rows.items() if available} == set(collected)
+    # Exactly the platforms a collector reads are marked available, under its
+    # source, except locked ones.
+    available = {key for key, (_, avail) in rows.items() if avail}
+    assert available == set(collected) - LOCKED
+    assert set(collected) >= LOCKED
     for key, source in collected.items():
         assert rows[key][0] == source
 

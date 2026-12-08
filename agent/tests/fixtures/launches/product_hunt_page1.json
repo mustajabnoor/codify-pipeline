@@ -1,0 +1,187 @@
+{
+  "data": {
+    "posts": {
+      "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "MjA"
+      },
+      "edges": [
+        {
+          "node": {
+            "id": "400001",
+            "name": "Ledgerly",
+            "tagline": "Bookkeeping for two-person startups",
+            "description": "Ledgerly reconciles Stripe payouts with your bank feed. Built as an MVP on Bubble; we're onboarding our first 50 customers and the mobile app is next.",
+            "url": "https://www.producthunt.com/posts/ledgerly?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/LEDGERLY?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-07T08:01:00Z",
+            "votesCount": 148,
+            "commentsCount": 31,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "SaaS",
+                    "slug": "saas"
+                  }
+                },
+                {
+                  "node": {
+                    "name": "Fintech",
+                    "slug": "fintech"
+                  }
+                }
+              ]
+            },
+            "makers": [
+              {
+                "name": "Priya Raman",
+                "username": "priyaraman"
+              },
+              {
+                "name": "[REDACTED]",
+                "username": "[REDACTED]"
+              }
+            ]
+          }
+        },
+        {
+          "node": {
+            "id": "400002",
+            "name": "Shopwise",
+            "tagline": "AI product descriptions for Shopify stores",
+            "description": "Write and translate product pages in one click.",
+            "url": "https://www.producthunt.com/posts/shopwise?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/SHOPWISE?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-07T09:30:00Z",
+            "votesCount": 64,
+            "commentsCount": 3,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "E-Commerce",
+                    "slug": "e-commerce"
+                  }
+                },
+                {
+                  "node": {
+                    "name": "Artificial Intelligence",
+                    "slug": "artificial-intelligence"
+                  }
+                }
+              ]
+            },
+            "makers": [
+              {
+                "name": "[REDACTED]",
+                "username": "[REDACTED]"
+              }
+            ]
+          }
+        },
+        {
+          "node": {
+            "id": "400003",
+            "name": "DevKit CLI",
+            "tagline": "Scaffold microservices from your terminal",
+            "description": "A CLI for backend teams.",
+            "url": "https://www.producthunt.com/posts/devkit-cli?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/DEVKIT-CLI?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-07T10:00:00Z",
+            "votesCount": 12,
+            "commentsCount": 3,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "Developer Tools",
+                    "slug": "developer-tools"
+                  }
+                }
+              ]
+            },
+            "makers": []
+          }
+        },
+        {
+          "node": {
+            "id": "400004",
+            "name": "OpenBoard",
+            "tagline": "The open source kanban for your team",
+            "description": "Self-host it in a minute.",
+            "url": "https://www.producthunt.com/posts/openboard?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/OPENBOARD?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-07T11:00:00Z",
+            "votesCount": 12,
+            "commentsCount": 3,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "Productivity",
+                    "slug": "productivity"
+                  }
+                }
+              ]
+            },
+            "makers": []
+          }
+        },
+        {
+          "node": {
+            "id": "400005",
+            "name": "Pinnote",
+            "tagline": "Notes that pin themselves to the right meeting",
+            "description": "Calendar-aware notes.",
+            "url": "https://www.producthunt.com/posts/pinnote?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/PINNOTE?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-07T12:00:00Z",
+            "votesCount": 12,
+            "commentsCount": 3,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "Productivity",
+                    "slug": "productivity"
+                  }
+                }
+              ]
+            },
+            "makers": [
+              {
+                "name": "Tom Okafor",
+                "username": "tomokafor"
+              }
+            ]
+          }
+        },
+        {
+          "node": {
+            "id": "400006",
+            "name": "Quietly",
+            "tagline": "Focus music made by AI",
+            "description": "Generated soundscapes for deep work.",
+            "url": "https://www.producthunt.com/posts/quietly?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "website": "https://www.producthunt.com/r/QUIETLY?utm_campaign=producthunt-api&utm_medium=api-v2&utm_source=Application%3A+codify-pipeline+%28ID%3A+1%29",
+            "createdAt": "2026-12-07T13:00:00Z",
+            "votesCount": 12,
+            "commentsCount": 3,
+            "topics": {
+              "edges": [
+                {
+                  "node": {
+                    "name": "Artificial Intelligence",
+                    "slug": "artificial-intelligence"
+                  }
+                }
+              ]
+            },
+            "makers": []
+          }
+        }
+      ]
+    }
+  }
+}
