@@ -1,13 +1,19 @@
-"""The scheduled GitHub Actions workflows: each source has one, runnable on a
-schedule and by hand, with the secrets it needs (CLAUDE.md §9)."""
+"""The scheduled GitHub Actions workflows: each source has one, started on
+time by Supabase pg_cron (private.workflow_schedules) or by hand, with the
+secrets it needs (CLAUDE.md §9)."""
 
+import re
 from pathlib import Path
 
 import pytest
 
 from agent.sources.registry import SOURCES
 
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+(SCHEDULER,) = (ROOT / "supabase" / "migrations").glob("*_workflow_scheduler.sql")
+# Not on a schedule: CI runs on pushes and PRs; run-source is the shared job.
+UNSCHEDULED = {"ci.yml", "run-source.yml"}
 SCHEDULED = {
     "job_posting": "job-posting.yml",
     "funding": "funding.yml",
@@ -21,11 +27,20 @@ def read(name: str) -> str:
     return (WORKFLOWS / name).read_text()
 
 
+def schedules() -> dict[str, str]:
+    """workflow -> cron (UTC), as the scheduler migration seeds them."""
+    sql = SCHEDULER.read_text()
+    block = sql[sql.index("insert into private.workflow_schedules") :]
+    rows = re.findall(r"\(\s*'([^']+)',\s*'([^']+)'", block[: block.index("on conflict")])
+    assert rows
+    return dict(rows)
+
+
 @pytest.mark.parametrize(("source", "file"), sorted(SCHEDULED.items()))
 def test_source_workflow(source: str, file: str) -> None:
     text = read(file)
     assert source in SOURCES
-    assert "schedule:" in text and "- cron:" in text
+    assert len(schedules()[file].split()) == 5
     assert "workflow_dispatch:" in text
     assert f"group: source-{source}" in text
     assert "uses: ./.github/workflows/run-source.yml" in text
@@ -54,12 +69,28 @@ def test_shared_run_step() -> None:
 
 def test_daily_summary_runs_after_the_sources() -> None:
     text = read("daily-summary.yml")
-    assert '- cron: "15 4 * * *"' in text and "workflow_dispatch:" in text
+    assert schedules()["daily-summary.yml"] == "15 4 * * *"
+    assert "workflow_dispatch:" in text
     assert "python -m agent summary" in text
     for secret in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SLACK_WEBHOOK_URL"):
         assert f"secrets.{secret}" in text
     # The summary is posted after the last morning run of the daily sources
     # starts (sources running every few hours, like social, have no single one).
-    crons = [read(file).split('- cron: "')[1].split()[:2] for file in SCHEDULED.values()]
+    crons = [schedules()[file].split()[:2] for file in SCHEDULED.values()]
     source_minutes = [int(hour) * 60 + int(minute) for minute, hour in crons if hour.isdigit()]
     assert source_minutes and max(source_minutes) < 4 * 60 + 15
+
+
+def test_every_scheduled_workflow_has_a_schedule() -> None:
+    """Every workflow but CI and the shared job has a row, and every row names
+    a workflow that can be dispatched."""
+    assert set(schedules()) == {p.name for p in WORKFLOWS.glob("*.yml")} - UNSCHEDULED
+    for workflow in schedules():
+        assert "workflow_dispatch:" in read(workflow), workflow
+
+
+def test_no_workflow_keeps_github_cron() -> None:
+    """GitHub's cron ran hours late; with pg_cron as well it would run twice."""
+    for path in WORKFLOWS.glob("*.yml"):
+        if path.name != "ci.yml":
+            assert not re.search(r"^\s*schedule:", path.read_text(), re.M), path.name

@@ -1,10 +1,8 @@
 name: Social listening
 
 on:
-  schedule:
-    # Every 4 hours at :17 (04:17, 08:17, ... Asia/Karachi). Off the hour
-    # because GitHub delays on-the-hour schedules the most.
-    - cron: "17 */4 * * *"
+  # Started on time by Supabase pg_cron (private.workflow_schedules,
+  # migration 20261215090000_workflow_scheduler.sql), or by hand.
   workflow_dispatch:
     inputs:
       dry_run:
