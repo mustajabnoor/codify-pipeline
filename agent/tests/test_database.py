@@ -241,6 +241,7 @@ def test_search_config() -> None:
         ({**FUNDED, "platform": "hunter"}, "platform must be apollo or prospeo"),
         ({**FUNDED, "filters": {}}, "no filters"),
         ({**FUNDED, "name": ""}, "no name"),
+        ({**FUNDED, "enabled": "no"}, "enabled must be true or false"),
         ("nope", "not an object"),
     ]:
         with pytest.raises(ValueError, match=reason):
@@ -253,11 +254,34 @@ def test_default_searches_are_valid() -> None:
     assert len({s.name for s in searches}) == len(searches)
 
 
-def test_migration_seeds_the_default_config() -> None:
-    (path,) = MIGRATIONS.glob("*_database_search.sql")
-    match = re.search(r"\$config\$(.*?)\$config\$", path.read_text(), re.S)
+def test_migrations_give_the_default_config() -> None:
+    """The seeded config, with the Apollo searches the free-plan migration
+    replaces by name, equals default_config."""
+    (seed,) = MIGRATIONS.glob("*_database_search.sql")
+    match = re.search(r"\$config\$(.*?)\$config\$", seed.read_text(), re.S)
     assert match is not None
-    assert json.loads(match.group(1)) == DatabaseSearchSource.default_config
+    seeded = json.loads(match.group(1))
+    (update,) = MIGRATIONS.glob("*_apollo_free_plan_searches.sql")
+    match = re.search(r"\$searches\$(.*?)\$searches\$", update.read_text(), re.S)
+    assert match is not None
+    replaced = {s["name"]: s for s in json.loads(match.group(1))}
+    assert all(s["platform"] == "apollo" for s in replaced.values())
+    seeded["searches"] = [
+        replaced.get(s["name"], s) if s["platform"] == "apollo" else s for s in seeded["searches"]
+    ]
+    assert seeded == DatabaseSearchSource.default_config
+
+
+def test_default_apollo_searches_fit_the_free_plan() -> None:
+    """Only free-plan filters stay on (advanced ones answer 422 there), and
+    no Apollo search uses organization_industries[], which Apollo ignores."""
+    advanced = ("funding", "job", "technology")
+    for raw in DEFAULT_SEARCHES:
+        if raw["platform"] != "apollo":
+            continue
+        assert "organization_industries[]" not in raw["filters"]
+        uses_advanced = any(word in key for key in raw["filters"] for word in advanced)
+        assert raw.get("enabled", True) is not uses_advanced, raw["name"]
 
 
 # --- full runs -----------------------------------------------------------------
@@ -402,6 +426,32 @@ def test_apollo_rejected_key_stops_apollo(providers: Providers) -> None:
     assert status is RunStatus.PARTIAL
     assert providers.paths("apollo") == ["/api/v1/mixed_companies/search"]  # not retried
     assert len(repo.leads) == 3  # Prospeo's
+
+
+def test_switched_off_search_is_not_called(providers: Providers) -> None:
+    status, repo = run(config(FUNDED, {**APOLLO_FUNDED, "enabled": False}))
+    assert status is RunStatus.SUCCESS
+    assert providers.paths("apollo") == []
+    assert len(repo.leads) == 2
+
+
+def test_apollo_free_plan_error_names_the_filter(providers: Providers) -> None:
+    providers.apollo_error = (
+        422,
+        {
+            "error": "Cannot access advanced filters latest_funding_date_range on free plan.",
+            "error_details": {
+                "code": "SEARCH.VALIDATION.SEARCH_PARAMS_INVALID",
+                "message": "One or more search parameters in your request are invalid.",
+            },
+        },
+    )
+    status, repo = run(config())
+    assert status is RunStatus.PARTIAL
+    assert len(repo.leads) == 3  # Prospeo's; only that search failed
+    (row,) = repo.runs.values()
+    (message,) = [e["message"] for e in row["errors"] if "Apollo" in e["message"]]
+    assert "Cannot access advanced filters latest_funding_date_range on free plan" in message
 
 
 def test_invalid_searches_are_reported(providers: Providers) -> None:

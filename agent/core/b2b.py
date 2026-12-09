@@ -70,7 +70,13 @@ class ApolloAPI:
         except HTTPFailure as exc:
             details = exc.body.get("error_details")
             details = details if isinstance(details, dict) else {}
-            detail = details.get("message") or exc.body.get("error") or exc.body.get("message")
+            # "error" names the cause ("Cannot access advanced filters … on
+            # free plan"); error_details.message is generic. Apollo plans to
+            # drop "error" in 2027, so fall back to the generic one.
+            specific = exc.body.get("error")
+            detail = (specific if isinstance(specific, str) and specific else None) or (
+                details.get("message") or exc.body.get("message")
+            )
             code = details.get("code") or exc.body.get("error_code")
             message = f"Apollo returned HTTP {exc.status}" + (f": {detail}" if detail else "")
             # 401 bad key, 402 / "credits" used up, 403 endpoint not in the
