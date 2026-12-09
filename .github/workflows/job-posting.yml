@@ -1,8 +1,8 @@
 name: Job postings
 
 on:
-  schedule:
-    - cron: "0 3 * * *" # 08:00 Asia/Karachi
+  # Started on time by Supabase pg_cron (private.workflow_schedules,
+  # migration 20261215090000_workflow_scheduler.sql), or by hand.
   workflow_dispatch:
     inputs:
       dry_run:

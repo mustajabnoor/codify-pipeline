@@ -193,4 +193,41 @@ begin
 end;
 $$;
 
+-- Workflow scheduler: the schedule is seeded, and only postgres can read it
+-- or start a workflow.
+do $$
+begin
+  if (select count(*) from private.workflow_schedules) <> 6 then
+    raise exception 'private.workflow_schedules should list 6 workflows';
+  end if;
+end;
+$$;
+set role authenticated;
+do $$
+begin
+  begin
+    perform 1 from private.workflow_schedules;
+    raise exception 'authenticated must not read private.workflow_schedules';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform private.dispatch_workflow('daily-summary.yml');
+    raise exception 'authenticated must not start workflows';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+reset role;
+set role anon;
+do $$
+begin
+  begin
+    perform private.dispatch_workflow('daily-summary.yml');
+    raise exception 'anon must not start workflows';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+reset role;
+
 select 'rls smoke test passed' as result;

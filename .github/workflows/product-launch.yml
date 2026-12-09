@@ -1,10 +1,8 @@
 name: Product launches
 
 on:
-  schedule:
-    # Daily at 08:45 Asia/Karachi, after funding news. Off the hour
-    # because GitHub delays on-the-hour schedules the most.
-    - cron: "45 3 * * *"
+  # Started on time by Supabase pg_cron (private.workflow_schedules,
+  # migration 20261215090000_workflow_scheduler.sql), or by hand.
   workflow_dispatch:
     inputs:
       dry_run:

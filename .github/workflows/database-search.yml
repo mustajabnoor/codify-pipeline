@@ -1,10 +1,8 @@
 name: Database search
 
 on:
-  schedule:
-    # Weekly, Monday 07:45 Asia/Karachi: Apollo and Prospeo saved searches.
-    # Weekly because the searches look back 14-30 days and each page costs credits.
-    - cron: "45 2 * * 1"
+  # Started on time by Supabase pg_cron (private.workflow_schedules,
+  # migration 20261215090000_workflow_scheduler.sql), or by hand.
   workflow_dispatch:
     inputs:
       dry_run:

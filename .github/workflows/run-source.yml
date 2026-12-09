@@ -1,5 +1,6 @@
 # Shared job for the per-source workflows (job-posting.yml, funding.yml, ...).
-# Each caller sets the schedule; this file holds the steps and secrets.
+# Callers are started by Supabase pg_cron (private.workflow_schedules) or by
+# hand; this file holds the steps and secrets.
 name: Run source (reusable)
 
 on:
