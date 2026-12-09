@@ -20,15 +20,18 @@ export function DncCard({
   leadId,
   listed,
   options,
+  error = null,
 }: {
   leadId: string;
   listed: ListedEntry[];
   options: { value: string; label: string }[];
+  /** The do-not-contact check failed: shown instead of the list. */
+  error?: string | null;
 }) {
   const [reason, setReason] = useState("");
   const [result, setResult] = useState<DncResult | null>(null);
   const [pending, startTransition] = useTransition();
-  if (!listed.length && !options.length) return null;
+  if (!listed.length && !options.length && !error) return null;
 
   return (
     <Card>
@@ -36,6 +39,7 @@ export function DncCard({
         <CardTitle>Do not contact</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
+        {error && <p className="text-destructive">{error}</p>}
         {listed.length > 0 && (
           <ul className="space-y-1">
             {listed.map((entry) => (

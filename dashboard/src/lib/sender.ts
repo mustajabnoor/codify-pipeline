@@ -49,3 +49,19 @@ export async function getSender(supabase: SupabaseClient<Database>): Promise<Sen
   if (!gmail) return { kind: "gmail", ready: false, reason: "Gmail isn't set up: add the GMAIL_* settings in Vercel." };
   return { kind: "gmail", ready: true, gmail, from: `${gmail.senderName} <${gmail.sender}>` };
 }
+
+/**
+ * For pages: the sender, or a not-ready sender with the reason when the
+ * settings can't be read (e.g. a migration that isn't applied yet), so the
+ * page still opens and only the Send button is off. sendEmail keeps using
+ * getSender, which throws.
+ */
+export async function senderForPage(supabase: SupabaseClient<Database>): Promise<Sender> {
+  try {
+    return await getSender(supabase);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(message);
+    return { kind: "gmail", ready: false, reason: `Sending is off: ${message}. Apply the latest database migrations.` };
+  }
+}
