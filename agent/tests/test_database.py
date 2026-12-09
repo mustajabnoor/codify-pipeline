@@ -255,20 +255,30 @@ def test_default_searches_are_valid() -> None:
 
 
 def test_migrations_give_the_default_config() -> None:
-    """The seeded config, with the Apollo searches the free-plan migration
-    replaces by name, equals default_config."""
+    """The seeded config, with the Apollo searches each later migration
+    replaces by name (in order) and exclude_industries added, equals
+    default_config."""
     (seed,) = MIGRATIONS.glob("*_database_search.sql")
     match = re.search(r"\$config\$(.*?)\$config\$", seed.read_text(), re.S)
     assert match is not None
     seeded = json.loads(match.group(1))
-    (update,) = MIGRATIONS.glob("*_apollo_free_plan_searches.sql")
-    match = re.search(r"\$searches\$(.*?)\$searches\$", update.read_text(), re.S)
+    updates = sorted(
+        [*MIGRATIONS.glob("*_apollo_free_plan_searches.sql"),
+         *MIGRATIONS.glob("*_apollo_search_tuning.sql")]
+    )  # fmt: skip
+    assert len(updates) == 2
+    for update in updates:
+        match = re.search(r"\$searches\$(.*?)\$searches\$", update.read_text(), re.S)
+        assert match is not None
+        replaced = {s["name"]: s for s in json.loads(match.group(1))}
+        assert all(s["platform"] == "apollo" for s in replaced.values())
+        seeded["searches"] = [
+            replaced.get(s["name"], s) if s["platform"] == "apollo" else s
+            for s in seeded["searches"]
+        ]
+    match = re.search(r"'(\[.*?\])'::jsonb", updates[-1].read_text())
     assert match is not None
-    replaced = {s["name"]: s for s in json.loads(match.group(1))}
-    assert all(s["platform"] == "apollo" for s in replaced.values())
-    seeded["searches"] = [
-        replaced.get(s["name"], s) if s["platform"] == "apollo" else s for s in seeded["searches"]
-    ]
+    seeded["exclude_industries"] = json.loads(match.group(1))
     assert seeded == DatabaseSearchSource.default_config
 
 
@@ -285,6 +295,12 @@ def test_default_apollo_searches_fit_the_free_plan() -> None:
 
 
 # --- full runs -----------------------------------------------------------------
+
+
+def test_excluded_industry_is_dropped_before_ai(providers: Providers) -> None:
+    status, repo = run(config(exclude_industries=["Computer Software"]), ai=FakeAI())
+    assert status is RunStatus.SUCCESS
+    assert "northwindlabs.com" not in leads_by_domain(repo)
 
 
 def test_run_end_to_end(providers: Providers) -> None:
