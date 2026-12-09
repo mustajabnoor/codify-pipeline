@@ -30,6 +30,9 @@ Config (source_configs.config):
   max_new_per_run         int    new companies per platform and run (default 25)
   apollo_enrich_per_run   int    Apollo Organization Enrichment calls per run
                                  (default 20)
+  exclude_industries      [str]  companies whose industry contains one of these
+                                 (case-insensitive) are dropped before any AI
+                                 call (default: staffing, recruiting)
 
 Apollo filters are query parameters (`"organization_num_employees_ranges[]":
 ["1,50"]`); a value "today-30" becomes the date 30 days ago. Prospeo filters
@@ -84,8 +87,15 @@ _PROSPEO_INDUSTRIES = [
     "Technology, Information and Internet",
 ]
 # Apollo filters industries by tag id, not name; company keywords work on every
-# plan (checked live 2026-12-09).
-_APOLLO_KEYWORDS = ["saas", "software", "marketplace", "e-commerce"]
+# plan (checked live 2026-12-09). Broad words like "software" and "saas" matched
+# recruiting firms and companies with their own engineering teams, so the
+# keywords name the kinds of product we build.
+_APOLLO_KEYWORDS = ["marketplace", "no-code", "bubble", "shopify", "mvp"]
+# NAICS 5613: employment services (staffing and recruiting firms).
+_APOLLO_NOT_NAICS = ["5613"]
+# Industries dropped before any AI call (case-insensitive substrings of the
+# provider's industry): they don't buy development work.
+DEFAULT_EXCLUDE_INDUSTRIES = ["staffing", "recruiting"]
 # Apollo's free plan rejects "advanced filters" (funding, job postings,
 # technologies) with HTTP 422, so those searches ship switched off.
 _APOLLO_PAID = "needs a paid Apollo plan: the free plan rejects these filters"
@@ -186,8 +196,9 @@ DEFAULT_SEARCHES: list[dict[str, Any]] = [
         "filters": {
             "organization_headcount_growth_past_n_months": "6",
             "organization_headcount_growth_range[min]": "20",
-            "organization_num_employees_ranges[]": ["11,200"],
+            "organization_num_employees_ranges[]": ["11,50"],
             "q_organization_keyword_tags[]": _APOLLO_KEYWORDS,
+            "not_organization_naics_codes[]": _APOLLO_NOT_NAICS,
             "organization_locations[]": _apollo_locations(),
         },
     },
@@ -489,7 +500,10 @@ class DatabaseSearchSource(Source):
         "searches": DEFAULT_SEARCHES,
         "max_new_per_run": DEFAULT_MAX_NEW,
         "apollo_enrich_per_run": DEFAULT_APOLLO_ENRICH,
+        "exclude_industries": DEFAULT_EXCLUDE_INDUSTRIES,
     }
+    # Lowercased exclude_industries of the current run.
+    _excluded: tuple[str, ...] = tuple(DEFAULT_EXCLUDE_INDUSTRIES)
 
     def collect(self, config: dict[str, Any]) -> Iterable[LeadCandidate]:
         searches: list[Search] = []
@@ -509,6 +523,10 @@ class DatabaseSearchSource(Source):
         if enrich_budget is None:
             enrich_budget = DEFAULT_APOLLO_ENRICH
         today = datetime.now(UTC).date()
+        excluded = config.get("exclude_industries")
+        if excluded is None:
+            excluded = DEFAULT_EXCLUDE_INDUSTRIES
+        self._excluded = tuple(str(e).strip().lower() for e in excluded if str(e).strip())
 
         for platform in self.platforms:
             mine = [s for s in searches if s.platform == platform]
@@ -653,6 +671,13 @@ class DatabaseSearchSource(Source):
             yield from self._to_candidates(company)
 
     def _to_candidates(self, company: Company) -> Iterator[LeadCandidate]:
+        industry = (company.industry or "").lower()
+        if hit := next((e for e in self._excluded if e in industry), None):
+            self.log.info(
+                "%s skipped: industry %r matches exclude_industries (%s)",
+                company.domain, company.industry, hit,
+            )  # fmt: skip
+            return
         try:
             yield to_candidate(company)
         except ValidationError as exc:
