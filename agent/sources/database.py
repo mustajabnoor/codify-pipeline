@@ -24,7 +24,9 @@ Config (source_configs.config):
   searches                [obj]  each: name, platform (apollo / prospeo),
                                  signal (what a match says, e.g. "raised a
                                  round in the last 30 days"), filters (the
-                                 provider's own), max_pages (default 1)
+                                 provider's own), max_pages (default 1),
+                                 enabled (default true; false skips it),
+                                 note (free text, e.g. why it's off)
   max_new_per_run         int    new companies per platform and run (default 25)
   apollo_enrich_per_run   int    Apollo Organization Enrichment calls per run
                                  (default 20)
@@ -81,7 +83,12 @@ _PROSPEO_INDUSTRIES = [
     "IT Services and IT Consulting",
     "Technology, Information and Internet",
 ]
-_APOLLO_INDUSTRIES = ["information technology & services", "computer software", "internet"]
+# Apollo filters industries by tag id, not name; company keywords work on every
+# plan (checked live 2026-12-09).
+_APOLLO_KEYWORDS = ["saas", "software", "marketplace", "e-commerce"]
+# Apollo's free plan rejects "advanced filters" (funding, job postings,
+# technologies) with HTTP 422, so those searches ship switched off.
+_APOLLO_PAID = "needs a paid Apollo plan: the free plan rejects these filters"
 _DEV_ROLES = ["bubble developer", "shopify developer", "react developer", "full stack developer",
               "fullstack developer", "mobile developer", "react native developer",
               "flutter developer"]  # fmt: skip
@@ -137,17 +144,21 @@ DEFAULT_SEARCHES: list[dict[str, Any]] = [
     {
         "name": "Recently funded (Apollo)",
         "platform": APOLLO,
+        "enabled": False,
+        "note": _APOLLO_PAID,
         "signal": "raised a round in the last 30 days",
         "filters": {
             "latest_funding_date_range[min]": "today-30",
             "organization_num_employees_ranges[]": ["1,50"],
-            "organization_industries[]": _APOLLO_INDUSTRIES,
+            "q_organization_keyword_tags[]": _APOLLO_KEYWORDS,
             "organization_locations[]": _apollo_locations(),
         },
     },
     {
         "name": "Hiring developers (Apollo)",
         "platform": APOLLO,
+        "enabled": False,
+        "note": _APOLLO_PAID,
         "signal": "posted a developer job we can fill in the last 14 days",
         "filters": {
             "q_organization_job_titles[]": _DEV_ROLES,
@@ -159,6 +170,8 @@ DEFAULT_SEARCHES: list[dict[str, Any]] = [
     {
         "name": "Bubble / Shopify users (Apollo)",
         "platform": APOLLO,
+        "enabled": False,
+        "note": _APOLLO_PAID,
         "signal": "runs on Bubble or Shopify",
         "filters": {
             "currently_using_any_of_technology_uids[]": ["bubble", "shopify"],
@@ -174,7 +187,7 @@ DEFAULT_SEARCHES: list[dict[str, Any]] = [
             "organization_headcount_growth_past_n_months": "6",
             "organization_headcount_growth_range[min]": "20",
             "organization_num_employees_ranges[]": ["11,200"],
-            "organization_industries[]": _APOLLO_INDUSTRIES,
+            "q_organization_keyword_tags[]": _APOLLO_KEYWORDS,
             "organization_locations[]": _apollo_locations(),
         },
     },
@@ -188,6 +201,7 @@ class Search:
     signal: str
     filters: dict[str, Any]
     max_pages: int = DEFAULT_MAX_PAGES
+    enabled: bool = True
 
     @classmethod
     def from_config(cls, raw: Any) -> "Search":
@@ -203,6 +217,9 @@ class Search:
             raise ValueError(f"{name}: platform must be apollo or prospeo")
         if not isinstance(filters, dict) or not filters:
             raise ValueError(f"{name}: no filters")
+        enabled = raw.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError(f"{name}: enabled must be true or false")
         try:
             max_pages = int(raw.get("max_pages") or DEFAULT_MAX_PAGES)
         except (TypeError, ValueError):
@@ -213,6 +230,7 @@ class Search:
             signal=str(raw.get("signal") or name).strip(),
             filters=filters,
             max_pages=min(max(max_pages, 1), MAX_PAGES),
+            enabled=enabled,
         )
 
 
@@ -483,6 +501,9 @@ class DatabaseSearchSource(Source):
         if not searches:
             self.report_error("database_search config has no searches; nothing to do")
             return
+        if off := [s.name for s in searches if not s.enabled]:
+            self.log.info("saved searches switched off: %s", ", ".join(off))
+            searches = [s for s in searches if s.enabled]
         max_new = _int(config.get("max_new_per_run")) or DEFAULT_MAX_NEW
         enrich_budget = _int(config.get("apollo_enrich_per_run"))
         if enrich_budget is None:
