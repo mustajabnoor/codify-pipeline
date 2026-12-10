@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { EMAIL_STATUS_LABELS, type EmailStatus, LEAD_STATUSES, type LeadStatus, STATUS_LABELS } from "@/lib/labels";
 import { DRAFT_MAX_WORDS, type EmailSender, SENDER_LABELS, SIGN_OFF, sendCheck, wordCount } from "@/lib/outreach";
 
+import { cancelQueued } from "../actions";
 import { type ActionResult, saveDraft, sendEmail, setStatus } from "./actions";
 
 export type ReviewDraft = {
@@ -25,6 +26,8 @@ export type ReviewDraft = {
   edited: boolean;
   editable: boolean;
   sent: { at: string; via: EmailSender | null; to: string | null; unconfirmed: boolean } | null;
+  /** When the send queue will send it (Karachi time), if queued. */
+  queued: string | null;
 };
 
 /** For email drafts: the sender chosen on the Settings page, and who it would
@@ -165,6 +168,26 @@ export function LeadReview({
             </div>
             {sendable && sendDisabledReason && (
               <p className="text-xs text-muted-foreground">Can&apos;t send: {sendDisabledReason}</p>
+            )}
+            {draft.queued && draft.status === "approved" && (
+              <p className="flex flex-wrap items-center gap-2 text-sm">
+                <span>
+                  In the send queue for {draft.queued}. Edits saved before then go out; Send sends it now instead.
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() =>
+                    act(async () => {
+                      const res = await cancelQueued([draft.id]);
+                      return { ok: !res.error, error: res.error };
+                    })
+                  }
+                >
+                  Remove from queue
+                </Button>
+              </p>
             )}
             {draft.sent && (
               <p className={draft.sent.unconfirmed ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
