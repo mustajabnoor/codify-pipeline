@@ -3,9 +3,16 @@
 import { refresh } from "next/cache";
 
 import { requireMember } from "@/lib/auth";
-import { addToSequence, ensureFields, upsertContact } from "@/lib/apollo";
+import {
+  deliver,
+  type OutgoingEmail,
+  prepareApollo,
+  type ProviderIds,
+  sentActivity,
+  sentFrom,
+  whereToCheck,
+} from "@/lib/deliver";
 import { matchFilter } from "@/lib/dnc";
-import { buildMessage, sendGmail } from "@/lib/gmail";
 import { dateInputToIso, LEAD_STATUSES, type LeadStatus, STATUS_LABELS } from "@/lib/labels";
 import { UUID } from "@/lib/leads/detail";
 import {
@@ -211,56 +218,41 @@ export async function sendEmail(
       throw new Error(`Not sent: ${to} is on do-not-contact.`);
     }
 
+    const email: OutgoingEmail = {
+      to,
+      subject,
+      body,
+      contactName: contact.full_name,
+      contactRole: contact.role,
+      company: lead.company_name,
+      website: lead.website ?? (lead.domain ? `https://${lead.domain}` : null),
+    };
     // Apollo: put the draft on the contact first. This sends nothing; only
     // enrolling it in the sequence (after the claim) does.
-    let apolloContactId: string | null = null;
-    if (sender.kind === "apollo") {
-      const fields = await ensureFields(sender.key);
-      apolloContactId = await upsertContact(sender.key, fields!, {
-        email: to,
-        fullName: contact.full_name,
-        title: contact.role,
-        company: lead.company_name,
-        website: lead.website ?? (lead.domain ? `https://${lead.domain}` : null),
-        subject,
-        body: withSignOff(body),
-      });
-    }
+    const apolloContactId = await prepareApollo(sender, email);
 
-    const sentFrom = sender.kind === "gmail" ? sender.gmail.sender : sender.from;
+    // Pressing Send on a queued draft sends it now and takes it out of the queue.
     const { data: claimed, error: claimError } = await supabase
       .from("outreach")
       .update({
         status: "sent",
         sent_at: new Date().toISOString(),
         sent_via: sender.kind,
-        sent_from: sentFrom,
+        sent_from: sentFrom(sender),
         sent_to: to,
         contact_id: contact.id,
+        scheduled_for: null,
       })
       .eq("id", outreachId)
       .eq("status", "approved")
+      .is("sending_since", null)
       .select("id");
     if (claimError) throw new Error(`Could not start sending: ${claimError.message}`);
     if (!claimed.length) throw new Error("This draft was already sent or is no longer approved.");
 
-    const where = sender.kind === "gmail" ? `the Sent folder of ${sender.gmail.sender}` : "the sequence in Apollo";
-    let ids: { provider_message_id?: string; provider_thread_id?: string; provider_contact_id?: string };
+    let ids: ProviderIds;
     try {
-      if (sender.kind === "gmail") {
-        const raw = buildMessage({
-          fromName: sender.gmail.senderName,
-          from: sender.gmail.sender,
-          to,
-          subject,
-          body: withSignOff(body),
-        });
-        const sent = await sendGmail(sender.gmail, raw);
-        ids = { provider_message_id: sent.id, provider_thread_id: sent.threadId };
-      } else {
-        await addToSequence(sender.key, sender.sequenceId, apolloContactId!, sender.emailAccountId);
-        ids = { provider_contact_id: apolloContactId! };
-      }
+      ids = await deliver(sender, email, apolloContactId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Sending failed.";
       if (error instanceof SendError && error.maybeSent) {
@@ -271,7 +263,7 @@ export async function sendEmail(
           "email_unconfirmed",
           `${SENDER_LABELS[sender.kind]} didn't confirm the email to ${to}: ${message}`,
         );
-        throw new Error(`${message} It may still have gone through: check ${where} before trying again.`);
+        throw new Error(`${message} It may still have gone through: check ${whereToCheck(sender)} before trying again.`);
       }
       const { error: revertError } = await supabase
         .from("outreach")
@@ -296,17 +288,8 @@ export async function sendEmail(
       : { last_contacted_at: now };
     const { error: leadError } = await supabase.from("leads").update(leadUpdate).eq("id", leadId);
     const moved = "status" in leadUpdate ? ` · ${STATUS_LABELS[lead.status]} → ${STATUS_LABELS.contacted}` : "";
-    if (sender.kind === "gmail") {
-      await log(supabase, leadId, actor, "email_sent", `Sent via Gmail from ${sentFrom} to ${to}${moved}`);
-    } else {
-      await log(
-        supabase,
-        leadId,
-        actor,
-        "email_sequenced",
-        `Added ${to} to Apollo sequence "${sender.sequenceName}" (from ${sentFrom}); Apollo sends step 1 on the sequence's schedule${moved}`,
-      );
-    }
+    const activity = sentActivity(sender, to);
+    await log(supabase, leadId, actor, activity.type, activity.note + moved);
     if (idError || leadError) {
       throw new Error(`Sent, but saving it failed: ${(idError ?? leadError)!.message}. Don't send it again.`);
     }

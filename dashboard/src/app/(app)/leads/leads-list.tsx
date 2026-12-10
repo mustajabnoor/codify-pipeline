@@ -18,6 +18,7 @@ import {
 } from "@/lib/labels";
 
 import { type BulkResult, setLeadsStatus } from "./actions";
+import { QueuePanel } from "./queue-panel";
 
 /** What the list shows per lead (kept small: it is sent to the browser). */
 export type ListLead = {
@@ -54,6 +55,8 @@ export function LeadsList({ leads }: { leads: ListLead[] }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [result, setResult] = useState<(BulkResult & { action: string }) | null>(null);
   const [pending, startTransition] = useTransition();
+  const [queueing, setQueueing] = useState(false);
+  const [queuedNote, setQueuedNote] = useState(false);
 
   const toggle = (id: string, on: boolean) =>
     setSelected((prev) => {
@@ -91,7 +94,23 @@ export function LeadsList({ leads }: { leads: ListLead[] }) {
             <Button size="sm" variant="outline" disabled={pending} onClick={() => run("rejected")}>
               Reject
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || queueing}
+              onClick={() => {
+                setQueuedNote(false);
+                setQueueing(true);
+              }}
+            >
+              Send…
+            </Button>
           </>
+        )}
+        {queuedNote && (
+          <span role="status" className="text-muted-foreground">
+            Queued. The send queue above shows when each goes.
+          </span>
         )}
         {result && (
           <span role="status" className={result.error ? "text-destructive" : "text-muted-foreground"}>
@@ -100,6 +119,19 @@ export function LeadsList({ leads }: { leads: ListLead[] }) {
           </span>
         )}
       </div>
+
+      {queueing && selected.size > 0 && (
+        <QueuePanel
+          ids={[...selected]}
+          onClose={(queued) => {
+            setQueueing(false);
+            if (queued) {
+              setSelected(new Set());
+              setQueuedNote(true);
+            }
+          }}
+        />
+      )}
 
       {/* Phones: cards */}
       <ul className="divide-y rounded-lg border md:hidden">

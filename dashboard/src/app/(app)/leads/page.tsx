@@ -11,6 +11,7 @@ import { createClient } from "@/lib/supabase/server";
 
 import { FilterBar } from "./filter-bar";
 import { type ListLead, LeadsList } from "./leads-list";
+import { QueueStrip } from "./queue-panel";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -34,10 +35,17 @@ async function Leads({ searchParams }: Pick<PageProps<"/leads">, "searchParams">
   await requireMember();
   const filters = parseFilters(await searchParams);
   const supabase = await createClient();
-  const [{ rows, total }, { countries, owners }] = await Promise.all([
+  const [{ rows, total }, { countries, owners }, queue] = await Promise.all([
     listLeads(supabase, filters),
     filterOptions(supabase),
+    supabase
+      .from("outreach")
+      .select("scheduled_for")
+      .not("scheduled_for", "is", null)
+      .order("scheduled_for")
+      .limit(1000),
   ]);
+  const queued = (queue.data ?? []).map((r) => r.scheduled_for!);
 
   const leads: ListLead[] = rows.map((row) => {
     const contact = primaryContact(row);
@@ -63,6 +71,7 @@ async function Leads({ searchParams }: Pick<PageProps<"/leads">, "searchParams">
 
   return (
     <div className="space-y-4">
+      {queued.length > 0 && <QueueStrip count={queued.length} next={queued[0]} last={queued[queued.length - 1]} />}
       <FilterBar filters={filters} countries={countries} owners={owners} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

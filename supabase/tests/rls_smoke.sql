@@ -230,4 +230,94 @@ end;
 $$;
 reset role;
 
+-- Send queue: only approved drafts can be queued; the anon-callable queue
+-- functions refuse without the secret (CI has no Vault, so always); anon
+-- can't call the private helpers or read outreach directly.
+do $$
+declare
+  lead uuid;
+begin
+  select id into lead from public.leads where domain = 'beta.io';
+  begin
+    insert into public.outreach (lead_id, channel, status, scheduled_for)
+    values (lead, 'email', 'draft', now());
+    raise exception 'a draft that is not approved must not be queued';
+  exception when check_violation then null;
+  end;
+end;
+$$;
+set role authenticated;
+do $$ begin perform set_config('request.jwt.claims', '{"email": "owner@example.com"}', false); end $$;
+do $$
+declare
+  lead uuid;
+  n int;
+begin
+  select id into lead from public.leads where domain = 'beta.io';
+  insert into public.outreach (lead_id, channel, status) values (lead, 'email', 'approved');
+  update public.outreach set scheduled_for = now(), queued_at = now(), queued_by = 'owner@example.com'
+  where lead_id = lead and status = 'approved';
+  get diagnostics n = row_count;
+  if n <> 1 then
+    raise exception 'a team member should be able to queue an approved draft';
+  end if;
+  begin
+    perform public.send_queue_claim(repeat('a', 40));
+    raise exception 'authenticated must not call send_queue_claim';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+do $$ begin perform set_config('request.jwt.claims', '{"email": "stranger@example.com"}', false); end $$;
+do $$
+declare
+  n int;
+begin
+  update public.outreach set scheduled_for = null where scheduled_for is not null;
+  get diagnostics n = row_count;
+  if n <> 0 then
+    raise exception 'a non-member must not change the send queue';
+  end if;
+end;
+$$;
+reset role;
+set role anon;
+do $$
+begin
+  begin
+    perform public.send_queue_claim('wrong');
+    raise exception 'send_queue_claim must refuse a wrong secret';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.send_queue_claim(null);
+    raise exception 'send_queue_claim must refuse a missing secret';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.send_queue_fail('wrong', gen_random_uuid(), 'x', false, true);
+    raise exception 'send_queue_fail must refuse a wrong secret';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform private.send_queue_tick();
+    raise exception 'anon must not run the send queue tick';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.outreach;
+    raise exception 'anon must not read outreach';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.outreach where scheduled_for is not null) <> 1 then
+    raise exception 'the queued draft should still be queued';
+  end if;
+end;
+$$;
+
 select 'rls smoke test passed' as result;
