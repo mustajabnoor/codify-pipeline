@@ -11,7 +11,7 @@ from agent.sources.registry import SOURCES
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-(SCHEDULER,) = (ROOT / "supabase" / "migrations").glob("*_workflow_scheduler.sql")
+MIGRATIONS = ROOT / "supabase" / "migrations"
 # Not on a schedule: CI runs on pushes and PRs; run-source is the shared job.
 UNSCHEDULED = {"ci.yml", "run-source.yml"}
 SCHEDULED = {
@@ -20,6 +20,7 @@ SCHEDULED = {
     "social": "social.yml",
     "database_search": "database-search.yml",
     "product_launch": "product-launch.yml",
+    "google_maps": "google-maps.yml",
 }
 
 
@@ -28,12 +29,17 @@ def read(name: str) -> str:
 
 
 def schedules() -> dict[str, str]:
-    """workflow -> cron (UTC), as the scheduler migration seeds them."""
-    sql = SCHEDULER.read_text()
-    block = sql[sql.index("insert into private.workflow_schedules") :]
-    rows = re.findall(r"\(\s*'([^']+)',\s*'([^']+)'", block[: block.index("on conflict")])
+    """workflow -> cron (UTC), as the migrations seed them (the scheduler
+    migration, then later ones adding a source)."""
+    rows: dict[str, str] = {}
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        sql = path.read_text()
+        if "insert into private.workflow_schedules" not in sql:
+            continue
+        block = sql[sql.index("insert into private.workflow_schedules") :]
+        rows.update(re.findall(r"\(\s*'([^']+)',\s*'([^']+)'", block[: block.index("on conflict")]))
     assert rows
-    return dict(rows)
+    return rows
 
 
 @pytest.mark.parametrize(("source", "file"), sorted(SCHEDULED.items()))
@@ -63,6 +69,7 @@ def test_shared_run_step() -> None:
         "HUNTER_API_KEY",
         "MILLIONVERIFIER_API_KEY",
         "PRODUCTHUNT_TOKEN",
+        "GOOGLE_PLACES_API_KEY",
     ):
         assert f"{secret}: ${{{{ secrets.{secret} }}}}" in text
 
@@ -75,9 +82,14 @@ def test_daily_summary_runs_after_the_sources() -> None:
     for secret in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SLACK_WEBHOOK_URL"):
         assert f"secrets.{secret}" in text
     # The summary is posted after the last morning run of the daily sources
-    # starts (sources running every few hours, like social, have no single one).
-    crons = [schedules()[file].split()[:2] for file in SCHEDULED.values()]
-    source_minutes = [int(hour) * 60 + int(minute) for minute, hour in crons if hour.isdigit()]
+    # starts (sources running every few hours, like social, have no single
+    # one; weekly ones, like Google Maps, may run later).
+    crons = [schedules()[file].split() for file in SCHEDULED.values()]
+    source_minutes = [
+        int(hour) * 60 + int(minute)
+        for minute, hour, _day, _month, weekday in crons
+        if hour.isdigit() and weekday == "*"
+    ]
     assert source_minutes and max(source_minutes) < 4 * 60 + 15
 
 
