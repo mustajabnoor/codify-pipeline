@@ -61,6 +61,7 @@ async function Lead({ params }: Pick<PageProps<"/leads/[id]">, "params">) {
         aiBody: draftBody(latest.draft_body),
         edited: latest.final_body !== null,
         editable: latest.status === "draft" || latest.status === "approved",
+        queued: latest.scheduled_for ? formatDateTime(latest.scheduled_for) : null,
         sent: latest.sent_at
           ? {
               at: formatDateTime(latest.sent_at),

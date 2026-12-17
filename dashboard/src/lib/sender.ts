@@ -21,6 +21,13 @@ export type Sender =
     }
   | { kind: EmailSender; ready: false; reason: string };
 
+export type ReadySender = Extract<Sender, { ready: true }>;
+
+export type SenderSettings = Pick<
+  Database["public"]["Tables"]["app_settings"]["Row"],
+  "email_sender" | "apollo_sequence_id" | "apollo_sequence_name" | "apollo_email_account_id" | "apollo_email_account"
+>;
+
 export async function getSender(supabase: SupabaseClient<Database>): Promise<Sender> {
   const { data, error } = await supabase
     .from("app_settings")
@@ -28,7 +35,12 @@ export async function getSender(supabase: SupabaseClient<Database>): Promise<Sen
     .maybeSingle();
   if (error) throw new Error(`Could not read the sending settings: ${error.message}`);
   if (!data) return { kind: "gmail", ready: false, reason: "Settings row missing: apply the latest migration." };
+  return senderFromSettings(data);
+}
 
+/** The sender for these settings, with its keys from the environment. Also
+ * used by the send queue, which gets the settings from the database. */
+export function senderFromSettings(data: SenderSettings): Sender {
   if (data.email_sender === "apollo") {
     const key = apolloKey();
     if (!key) return { kind: "apollo", ready: false, reason: "Apollo isn't set up: add APOLLO_API_KEY in Vercel." };

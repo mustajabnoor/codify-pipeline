@@ -46,8 +46,8 @@ Live at https://pipeline.codify-labs.com (Vercel, owner's account).
 - Environment variables: **Production** = pipeline-prod `NEXT_PUBLIC_SUPABASE_URL`
   and `NEXT_PUBLIC_SUPABASE_ANON_KEY`; **Preview** = the pipeline-dev values, so
   PR previews never touch live data. Never add the service-role key. The
-  `GMAIL_*` and `APOLLO_API_KEY` settings (below) go in **Production** only, so
-  previews can't send.
+  `GMAIL_*`, `APOLLO_API_KEY` and `SEND_QUEUE_SECRET` settings (below) go in
+  **Production** only, so previews can't send.
 - Domain: `pipeline.codify-labs.com` (DNS record as shown in Vercel → Domains).
 - To give someone access: add them in pipeline-prod Supabase → Authentication →
   Users, then insert their email into `team_members`.
@@ -174,6 +174,73 @@ None of these calls cost Apollo credits.
 To stop follow-ups for one lead, remove or finish the contact in the sequence
 in Apollo. Switching Settings back to **Gmail** affects only the next Send:
 contacts already in a sequence stay there.
+
+## Send queue (bulk send)
+
+On the Leads list, select leads and press **Send…**. A panel lists every email
+that would go (company, To, subject, time in PKT) and the leads left out with
+the reason (no approved email draft, invalid or unverified address,
+do-not-contact, already queued or sent, lead rejected, …). Choose **Start now**
+or a start time, and whether to **include risky / unverified addresses**, then
+**Queue N emails** (at most 50 per batch).
+
+- The emails go **one at a time, 15 minutes apart**
+  (`app_settings.queue_gap_minutes`, 5–240, changed in SQL). A new batch starts
+  after the last email already queued.
+- Each goes through the sender chosen on Settings, exactly like the Send
+  button. Right before it goes it is checked again: still approved, the lead
+  not moved on (rejected, replied, meeting, …), a sendable address, not on
+  do-not-contact. One that fails a check is taken out of the queue and the
+  reason goes on the lead's timeline.
+- Nothing is retried. A failed send goes back to approved; one the provider
+  may have sent without confirming stays sent and the timeline says to check
+  Gmail's Sent folder or the sequence in Apollo. If the sender isn't set up,
+  the rest of the queue is cancelled.
+- **Cancel:** "Cancel all" on the Leads list's Send queue strip, or "Remove
+  from queue" on a lead. Pressing Send on a queued lead sends it now instead.
+- The timeline records `email_queued`, `email_unqueued`, and the send itself
+  as `email_sent` / `email_sequenced` "(queued)", with the person who queued
+  it as the actor.
+
+How it runs: every minute, pg_cron on prod runs `private.send_queue_tick()`.
+Only when a draft is due does it call `POST /api/send-queue` with a shared
+secret. That route has no session and only the anon key; the database
+functions `send_queue_claim` / `send_queue_finish` / `send_queue_fail` check
+the secret, and the claim marks the draft sent before Gmail / Apollo is
+called, so it can't go twice (migration `20261216090000_send_queue.sql`).
+
+### One-time setup (prod)
+
+1. Apply `supabase/migrations/20261216090000_send_queue.sql` to dev, then prod.
+2. Make a secret on your computer (don't paste it anywhere else):
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+3. In pipeline-prod's SQL editor, store it in Vault, then clear the editor:
+
+   ```sql
+   select vault.create_secret('<secret>', 'send_queue_secret');
+   ```
+
+4. In Vercel → Settings → Environment Variables, add `SEND_QUEUE_SECRET` with
+   the same value, **Production** only, then redeploy production.
+5. In pipeline-prod's SQL editor, start the every-minute job:
+
+   ```sql
+   select * from private.schedule_send_queue();
+   ```
+
+6. Test: approve a test lead whose contact is your own address, select it on
+   the Leads list, **Send…** → Start now → **Queue 1 email**. It should arrive
+   within about a minute, and the lead's timeline should show the send.
+
+To check the job: `select * from cron.job_run_details where jobid = (select
+jobid from cron.job where jobname = 'send-queue') order by start_time desc
+limit 5;` and `select status_code, content from net._http_response order by id
+desc limit 5;` (200 = handled; 404 = the secret in Vercel and Vault differ).
+To stop it: `select private.unschedule_send_queue();`. Dev never gets the job.
 
 ## Do not contact
 
