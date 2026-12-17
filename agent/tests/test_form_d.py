@@ -25,6 +25,7 @@ from agent.sources.form_d import (
     parse_daily_index,
     parse_form_d,
     pick_apollo_match,
+    search_name,
     to_candidate,
 )
 from agent.sources.funding import FundingNewsSource
@@ -140,6 +141,21 @@ def test_non_us_issuer_gets_its_country() -> None:
 )
 def test_normalize_company_name(name: str, normalized: str) -> None:
     assert normalize_company_name(name) == normalized
+
+
+@pytest.mark.parametrize(
+    ("name", "searched"),
+    [
+        ("Acclaim Software, Inc.", "Acclaim Software"),
+        ("Super Innovation Company, LLC", "Super Innovation"),
+        ("Beckley Clinical, P.B.C.", "Beckley Clinical"),
+        ("Interactive Media Inc", "Interactive Media"),
+        ("SOVRA AI, Inc.", "SOVRA AI"),
+        ("Inc.", "Inc."),
+    ],
+)
+def test_search_name_drops_the_legal_suffix(name: str, searched: str) -> None:
+    assert search_name(name) == searched
 
 
 def apollo_org(name: str, domain: str, city: str | None = None, **extra: Any) -> dict[str, Any]:

@@ -314,6 +314,22 @@ class FormDFilters:
         return None
 
 
+_TRAILING_SUFFIX = re.compile(
+    r"[\s,]+(incorporated|inc|corporation|corp|company|co|llc|l\.l\.c|ltd|limited|pbc|p\.b\.c)\.?$",
+    re.I,
+)
+
+
+def search_name(name: str) -> str:
+    """The name to search Apollo with: the filed name without its legal
+    suffix ("Acclaim Software, Inc." -> "Acclaim Software"), as companies are
+    listed there by their trading name."""
+    text = name.strip()
+    while (stripped := _TRAILING_SUFFIX.sub("", text)) != text and stripped:
+        text = stripped
+    return text
+
+
 def normalize_company_name(name: str) -> str:
     """For matching a filing to an Apollo company: lowercase, no legal suffix
     (Inc, LLC, Corp...), no punctuation. "Untrivial, Inc." -> "untrivial"."""
@@ -584,7 +600,11 @@ class FormDCollector:
 
     def _apollo_company(self, api: ApolloAPI, filing: FormDFiling) -> Company | None:
         """Search by name (1 credit), then enrich the match (1 credit)."""
-        params = [("q_organization_name", filing.name), ("page", "1"), ("per_page", "10")]
+        params = [
+            ("q_organization_name", search_name(filing.name)),
+            ("page", "1"),
+            ("per_page", "10"),
+        ]
         data = api.post("/mixed_companies/search", params) or {}
         rows = [*(data.get("organizations") or []), *(data.get("accounts") or [])]
         match = pick_apollo_match(filing, rows)
