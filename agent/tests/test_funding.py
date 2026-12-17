@@ -29,7 +29,8 @@ SAMPLE = (Path(__file__).parent / "fixtures" / "funding" / "sample_feed.rss").re
 FEED = "https://news.example.com/feed/"
 BAD_FEED = "https://gone.example.com/feed/"
 NOW = datetime(2026, 10, 29, 12, tzinfo=UTC)
-CONFIG = {**FundingNewsSource.default_config, "rss_feeds": [FEED]}
+# News-feed tests: SEC Form D (test_form_d.py) is left out.
+CONFIG = {**FundingNewsSource.default_config, "rss_feeds": [FEED], "form_d": False}
 ITEMS = {item.title.split()[0].rstrip(":"): item for item in parse_feed(SAMPLE)}
 
 

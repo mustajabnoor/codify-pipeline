@@ -23,11 +23,41 @@ insert into public.source_configs (source, name, config, schedule, enabled) valu
 (
   'funding', 'default',
   '{
-    "rss_feeds": [
-      "https://www.eu-startups.com/feed/",
-      "https://techfundingnews.com/feed/",
-      "https://news.crunchbase.com/feed/"
-    ],
+    "form_d": {
+      "user_agent": "Codify Labs hello@codifylabs.org",
+      "lookback_days": 3,
+      "industries": [
+        "Other Technology",
+        "Computers",
+        "Telecommunications"
+      ],
+      "exclude_entity_types": [
+        "Limited Partnership"
+      ],
+      "exclude_name_keywords": [
+        "fund",
+        "l.p.",
+        "lp",
+        "spv",
+        "capital",
+        "partners",
+        "investments",
+        "investors",
+        "holdings llc",
+        "reit",
+        "properties",
+        "realty",
+        "trust",
+        "series"
+      ],
+      "min_amount_sold": 50000,
+      "max_amount_sold": 20000000,
+      "max_age_days": 120,
+      "max_new_per_run": 25,
+      "apollo_lookups_per_run": 10,
+      "request_delay_seconds": 0.25
+    },
+    "rss_feeds": [],
     "title_keywords": [
       "raise",
       "secure",
