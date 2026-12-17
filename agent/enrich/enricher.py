@@ -37,7 +37,10 @@ MAX_VERIFY_PER_LEAD = 2
 # Titles that can buy development work, best first.
 _TITLE_TIERS = [
     re.compile(r"\b(co-?founder|founder|ceo|chief executive|owner|managing director)\b", re.I),
-    re.compile(r"\b(cto|chief technology|chief product|cpo|coo|president)\b", re.I),
+    # "Executive officer": how SEC Form D lists a company's C-level people.
+    re.compile(
+        r"\b(cto|chief technology|chief product|cpo|coo|president|executive officer)\b", re.I
+    ),
     re.compile(
         r"\b(vp|vice president|head|director)\b.*\b(engineering|product|tech|digital)", re.I
     ),

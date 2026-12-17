@@ -71,8 +71,8 @@ $$;
 -- be switched on, and run fields / availability are the agent's alone.
 do $$
 begin
-  if (select count(*) from public.source_platforms) <> 21 then
-    raise exception 'team member should see 21 source platforms';
+  if (select count(*) from public.source_platforms) <> 22 then
+    raise exception 'team member should see 22 source platforms';
   end if;
   update public.source_platforms set enabled = false, updated_by = 'owner@example.com' where key = 'remoteok';
   if (select enabled from public.source_platforms where key = 'remoteok') then

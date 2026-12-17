@@ -57,7 +57,7 @@ uv run python -m agent run social --dry-run --no-ai
 uv run python -m agent run database_search --dry-run --no-ai
 ```
 
-The funding source needs AI to read articles, so it can't run with `--no-ai`.
+The funding source (SEC Form D filings; the news feeds are locked) needs AI, so it can't run with `--no-ai`.
 Database search runs saved company searches on Apollo and Prospeo
 (`APOLLO_API_KEY`, `PROSPEO_API_KEY`; each platform without its key is skipped
 with an error). Every search page costs a credit, and Apollo spends one more
@@ -69,7 +69,7 @@ it, dry runs skip AI. Add `--no-ai` to a dry run to skip it on purpose. Cost is
 roughly $0.03 per new lead; known posts and companies cost nothing.
 
 Both can be switched from the dashboard's **Sources** page: each source platform
-(RemoteOK, We Work Remotely, EU-Startups, ...) has an on/off switch, and the
+(RemoteOK, We Work Remotely, SEC Form D, ...) has an on/off switch, and the
 Claude API switch turns AI off for every run. With AI off, leads are saved
 without score, draft or contact, funding news is paused, and once AI is back on
 each source's next run scores up to 20 of the waiting leads.

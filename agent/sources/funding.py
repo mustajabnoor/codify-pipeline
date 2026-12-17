@@ -1,11 +1,16 @@
-"""Funding news: startups that just raised pre-seed / seed / Series A money.
-Articles come from RSS feeds; Claude (cheap model) reads each one to find the
-company, its website, the round and the founders.
+"""Funding: startups that just raised pre-seed / seed / Series A money.
 
-Platforms (source_platforms; switched on/off in the dashboard): eu_startups,
-tech_funding_news, crunchbase_news - one per feed in rss_feeds.
+Two kinds of platforms (source_platforms; switched on/off in the dashboard):
+- sec_form_d: SEC Form D filings (agent/sources/form_d.py), configured by the
+  `form_d` block.
+- News feeds in rss_feeds (eu_startups, tech_funding_news, crunchbase_news):
+  Claude (cheap model) reads each article to find the company, its website,
+  the round and the founders. All three are locked since 2026-12-17 (two block
+  bots with a Cloudflare challenge; Crunchbase's terms forbid automated
+  reading), so rss_feeds ships empty; the code stays for feeds we may use.
 
 Config (source_configs.config):
+  form_d          {}      Form D settings (see form_d.DEFAULT_CONFIG)
   rss_feeds       [url]   funding news feeds (RSS 2.0)
   title_keywords  [str]   only articles whose title has one are read by AI
   exclude_keywords [str]  skip titles with these (later rounds, IPOs...)
@@ -34,6 +39,9 @@ from agent.core.models import LeadCandidate
 from agent.core.normalize import company_domain_from_text, normalize_domain, normalize_url
 from agent.core.text import has_phrase, html_to_text, truncate
 from agent.sources.base import Source
+from agent.sources.form_d import DEFAULT_CONFIG as FORM_D_DEFAULTS
+from agent.sources.form_d import PLATFORM as FORM_D
+from agent.sources.form_d import FormDCollector
 
 # Bump with a new prompt file; recorded on each signal.
 FUNDING_EXTRACT_PROMPT = "funding_extract_v1"
@@ -151,15 +159,12 @@ def article_brief(item: FeedItem) -> str:
 class FundingNewsSource(Source):
     name = "funding"
     needs_ai = True
-    platforms = ("eu_startups", "tech_funding_news", "crunchbase_news")
+    platforms = ("sec_form_d", "eu_startups", "tech_funding_news", "crunchbase_news")
     default_config: ClassVar[dict[str, Any]] = {
-        # Full-text feeds with early-stage rounds. TechCrunch's feed only has
-        # one-line summaries (no company links), so it isn't listed.
-        "rss_feeds": [
-            "https://www.eu-startups.com/feed/",
-            "https://techfundingnews.com/feed/",
-            "https://news.crunchbase.com/feed/",
-        ],
+        "form_d": FORM_D_DEFAULTS,
+        # Full-text news feeds; none usable now (see the module docstring).
+        # TechCrunch's feed only has one-line summaries (no company links).
+        "rss_feeds": [],
         # Phrases match word starts: "raise" also matches "raises" / "raised".
         "title_keywords": [
             "raise", "secure", "closes", "lands", "bags", "nabs", "snags", "grabs",
@@ -179,9 +184,31 @@ class FundingNewsSource(Source):
     def collect(self, config: dict[str, Any]) -> Iterable[LeadCandidate]:
         assert self.ai is not None, "run_source refuses needs_ai sources without AI"
         feeds = config.get("rss_feeds") or []
-        if not feeds:
-            self.report_error("funding config has no rss_feeds; nothing to read")
+        form_d = self.platform_enabled(FORM_D) and config.get("form_d") is not False
+        if not feeds and not form_d:
+            self.report_error(
+                "funding config has no rss_feeds and SEC Form D is off; nothing to read"
+            )
             return
+        if feeds:
+            yield from self._news(config, feeds)
+        if form_d:
+            yield from self._form_d(config.get("form_d") or {})
+
+    def _form_d(self, config: dict[str, Any]) -> Iterable[LeadCandidate]:
+        secret = self.settings.apollo_api_key
+        yield from FormDCollector(
+            config,
+            report_error=self.report_error,
+            is_known_url=self.is_known_url,
+            fetched=self.fetched,
+            apollo_key=secret.get_secret_value() if secret else None,
+            transport=self.transport,
+            log=self.log,
+        ).collect()
+
+    def _news(self, config: dict[str, Any], feeds: list[str]) -> Iterable[LeadCandidate]:
+        assert self.ai is not None
         rounds = config.get("rounds") or self.default_config["rounds"]
         budget = int(config.get("max_articles") or DEFAULT_MAX_ARTICLES)
         now = datetime.now(UTC)

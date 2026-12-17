@@ -25,8 +25,10 @@ from .test_job_posts import feeds as feeds  # fixture
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 # Read by a collector but kept unavailable until we may use them: Product
-# Hunt's API terms forbid commercial use without its permission.
-LOCKED = {"product_hunt"}
+# Hunt's API terms forbid commercial use without its permission; the funding
+# news feeds block bots (EU-Startups, Tech Funding News) or forbid automated
+# reading in their terms (Crunchbase).
+LOCKED = {"product_hunt", "eu_startups", "tech_funding_news", "crunchbase_news"}
 # ('key', 'source', 'Name', available, enabled, needs_ai, sort_order)
 _ROW = re.compile(r"\('([a-z0-9_]+)',\s*'([a-z_]+)',\s*'[^']+',\s*(true|false),")
 
@@ -34,6 +36,10 @@ _ROW = re.compile(r"\('([a-z0-9_]+)',\s*'([a-z_]+)',\s*'[^']+',\s*(true|false),"
 # A later migration shipping a platform: "set available = true where key = 'x'".
 _SHIPPED = re.compile(
     r"update public\.source_platforms\s+set available = true\s+where key = '([a-z0-9_]+)'"
+)
+# ... or locking some: "set available = false, ... where key in ('x', 'y')".
+_LOCKED = re.compile(
+    r"update public\.source_platforms\s+set available = false[^;]*?where key in \(([^)]*)\)"
 )
 
 
@@ -49,6 +55,9 @@ def migration_platforms() -> dict[str, tuple[str, bool]]:
                 rows[key] = (source, avail == "true")
         for key in _SHIPPED.findall(text):
             rows[key] = (rows[key][0], True)
+        for keys in _LOCKED.findall(text):
+            for key in re.findall(r"'([a-z0-9_]+)'", keys):
+                rows[key] = (rows[key][0], False)
     return rows
 
 
@@ -61,12 +70,13 @@ def test_platform_for_url() -> None:
     assert platform_for_url("https://api.producthunt.com/v2/api/graphql") == "product_hunt"
     assert platform_for_url("https://www.producthunt.com/posts/x") == "product_hunt"
     assert platform_for_url("https://crunchbase.com/feed/") is None
+    assert platform_for_url("https://www.sec.gov/Archives/edgar/daily-index/x.idx") == "sec_form_d"
     assert platform_for_url("https://feeds.example.com/x.rss") is None
 
 
 def test_code_and_migration_agree() -> None:
     rows = migration_platforms()
-    assert len(rows) == 21
+    assert len(rows) == 22
     assert set(PLATFORM_HOSTS.values()) <= set(rows)
     collected = {key: cls.name for cls in SOURCES.values() for key in cls.platforms}
     # Exactly the platforms a collector reads are marked available, under its
