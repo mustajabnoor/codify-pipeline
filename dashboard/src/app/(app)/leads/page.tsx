@@ -18,7 +18,12 @@ export const metadata: Metadata = { title: "Leads" };
 export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-semibold">Leads</h1>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-xl font-semibold">Leads</h1>
+        <Link href="/places" className="text-sm underline">
+          Local businesses without a website →
+        </Link>
+      </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Loading leads…</p>}>
         <Leads searchParams={searchParams} />
       </Suspense>

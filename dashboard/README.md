@@ -242,6 +242,21 @@ limit 5;` and `select status_code, content from net._http_response order by id
 desc limit 5;` (200 = handled; 404 = the secret in Vercel and Vault differ).
 To stop it: `select private.unschedule_send_queue();`. Dev never gets the job.
 
+## Local businesses (Google Maps)
+
+`/places` (linked from the Leads page) lists the businesses with **no website on Google Maps** found by the weekly Google Maps source.
+
+- **Only place IDs are stored.** Google Maps Platform Terms forbid copying names, addresses or phone numbers out of Google. So each time the page is shown, the server asks Google for each business's details: name, type, address, phone, Google Maps link, and whether it now lists a website or has closed. They are shown with "Google Maps" attribution and never saved. They can't be exported.
+- **Status and notes are yours:** new, called, interested, not interested, dismissed. The default view shows new ones.
+- **Cost:** each business shown is one Place Details request. Google gives 1,000 a month free, then charges about $0.02 each, so about $0.40 for a page of 20.
+
+### Setup
+
+1. Apply `supabase/migrations/20261218090000_google_maps_places.sql` to dev, then prod. On prod, run `select private.schedule_workflows();` to add the weekly job (Tuesday 10:15 PKT).
+2. In Google Cloud, enable **Places API (New)** for the key and set a budget alert (e.g. $75 a month). Searches cost about $50 a month after the free 1,000.
+3. Add `GOOGLE_PLACES_API_KEY` as a GitHub Actions secret (the agent) and in Vercel **Production** (the page, server only), then redeploy.
+4. On the Sources page, switch on **Google Maps**. To fill the list sooner, run GitHub → Actions → **Google Maps** (try **Dry run** first).
+
 ## Do not contact
 
 `/do-not-contact` lists the addresses and domains that are never contacted. The agent skips them before saving or enriching a lead, and the Send button refuses them (checked when the page loads and again at send time).

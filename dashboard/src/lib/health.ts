@@ -4,7 +4,10 @@ import type { Json } from "@/lib/database.types";
 // MISSED_AFTER_BY_SOURCE): a daily source with no run in 26h missed its
 // schedule; weekly sources get a week.
 export const MISSED_AFTER_HOURS = 26;
-export const MISSED_AFTER_HOURS_BY_SOURCE: Record<string, number> = { database_search: 7 * 24 + 2 };
+export const MISSED_AFTER_HOURS_BY_SOURCE: Record<string, number> = {
+  database_search: 7 * 24 + 2,
+  google_maps: 7 * 24 + 2,
+};
 export const WINDOW_DAYS = 7;
 /** How far back the Health page loads runs: the stats window, or the longest
  * missed-run window if that's longer. */
