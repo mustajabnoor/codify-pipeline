@@ -353,6 +353,25 @@ begin
     raise exception 'status must be one of the listed values';
   exception when check_violation then null;
   end;
+  update public.places
+  set status = 'messaged', messaged_at = now(), messaged_by = 'owner@example.com', followed_up_at = now();
+  get diagnostics n = row_count;
+  if n <> 1 then
+    raise exception 'a team member should be able to mark a place messaged';
+  end if;
+  -- WhatsApp templates: team members read and edit them.
+  if (select count(*) from public.whatsapp_templates where category = '*') <> 4 then
+    raise exception 'the default WhatsApp templates should be seeded';
+  end if;
+  insert into public.whatsapp_templates (kind, category, language, body, updated_by)
+  values ('follow_up', 'plumber', 'en', 'Hi {name}', 'owner@example.com');
+  update public.whatsapp_templates set body = 'Hello {name}' where kind = 'follow_up' and category = 'plumber';
+  delete from public.whatsapp_templates where kind = 'follow_up' and category = 'plumber';
+  begin
+    insert into public.whatsapp_templates (kind, category, language, body) values ('first', '*', 'fr', 'Bonjour');
+    raise exception 'language must be en or ar';
+  exception when check_violation then null;
+  end;
 end;
 $$;
 do $$ begin perform set_config('request.jwt.claims', '{"email": "stranger@example.com"}', false); end $$;
@@ -360,6 +379,9 @@ do $$
 begin
   if (select count(*) from public.places) <> 0 then
     raise exception 'a non-member must not see places';
+  end if;
+  if (select count(*) from public.whatsapp_templates) <> 0 then
+    raise exception 'a non-member must not see WhatsApp templates';
   end if;
 end;
 $$;
@@ -370,6 +392,11 @@ begin
   begin
     perform 1 from public.places;
     raise exception 'anon must not read places';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.whatsapp_templates;
+    raise exception 'anon must not read WhatsApp templates';
   exception when insufficient_privilege then null;
   end;
 end;

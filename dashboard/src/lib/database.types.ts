@@ -154,14 +154,14 @@ isOneToOne: false
                   ]
                 },"places": {
                   Row: {
-                    "category": string,"city": string,"country": string,"created_at": string,"first_seen_at": string,"last_seen_at": string,"notes": string | null,"place_id": string,"status": string,"updated_at": string,"updated_by": string | null
+                    "category": string,"city": string,"country": string,"created_at": string,"first_seen_at": string,"followed_up_at": string | null,"last_seen_at": string,"messaged_at": string | null,"messaged_by": string | null,"notes": string | null,"place_id": string,"status": string,"updated_at": string,"updated_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "category": string,"city": string,"country": string,"created_at"?: string,"first_seen_at"?: string,"last_seen_at"?: string,"notes"?: string | null,"place_id": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null
+                    "category": string,"city": string,"country": string,"created_at"?: string,"first_seen_at"?: string,"followed_up_at"?: string | null,"last_seen_at"?: string,"messaged_at"?: string | null,"messaged_by"?: string | null,"notes"?: string | null,"place_id": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Update: {
-                    "category"?: string,"city"?: string,"country"?: string,"created_at"?: string,"first_seen_at"?: string,"last_seen_at"?: string,"notes"?: string | null,"place_id"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null
+                    "category"?: string,"city"?: string,"country"?: string,"created_at"?: string,"first_seen_at"?: string,"followed_up_at"?: string | null,"last_seen_at"?: string,"messaged_at"?: string | null,"messaged_by"?: string | null,"notes"?: string | null,"place_id"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     
@@ -236,6 +236,20 @@ isOneToOne: false
                   }
                   Update: {
                     "created_at"?: string,"display_name"?: string | null,"email"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"whatsapp_templates": {
+                  Row: {
+                    "body": string,"category": string,"created_at": string,"kind": string,"language": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"category": string,"created_at"?: string,"kind": string,"language": string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "body"?: string,"category"?: string,"created_at"?: string,"kind"?: string,"language"?: string,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     

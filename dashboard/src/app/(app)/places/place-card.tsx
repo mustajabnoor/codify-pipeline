@@ -7,16 +7,30 @@ import { NativeSelect } from "@/components/native-select";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
-import { type PlaceResult, savePlaceNotes, setPlaceStatus } from "./actions";
+import {
+  type Language,
+  LANGUAGE_LABELS,
+  LANGUAGES,
+  NO_MESSAGE_STATUSES,
+  PLACE_STATUS_LABELS,
+  PLACE_STATUSES,
+  type PlaceStatus as Status,
+} from "@/lib/whatsapp";
 
-const STATUS_OPTIONS = [
-  ["new", "New"],
-  ["called", "Called"],
-  ["interested", "Interested"],
-  ["not_interested", "Not interested"],
-  ["dismissed", "Dismissed"],
-] as const;
-type Status = (typeof STATUS_OPTIONS)[number][0];
+import {
+  markFollowedUp,
+  markMessaged,
+  type PlaceResult,
+  savePlaceNotes,
+  setPlaceStatus,
+  undoMessaged,
+} from "./actions";
+
+/** wa.me links with the message typed in, per language; built per page view, never stored. */
+export type WhatsAppLinks = {
+  language: Language;
+  links: Record<Language, { first: string | null; followUp: string | null }>;
+};
 
 /** Google's details for one place, fetched for this page view only. */
 export type LiveDetails =
@@ -29,7 +43,7 @@ export type LiveDetails =
       mapsUrl: string | null;
       website: string | null;
       closed: boolean;
-      links: { tel: string; whatsapp: string } | null;
+      tel: string | null;
     }
   | { ok: false; error: string };
 
@@ -41,15 +55,32 @@ export type PlaceRow = {
   status: Status;
   notes: string | null;
   firstSeen: string;
+  messagedAt: string | null;
+  messagedBy: string | null;
+  followedUpAt: string | null;
+  followUpDue: boolean;
   details: LiveDetails;
+  whatsapp: WhatsAppLinks | null;
 };
 
 export function PlaceCard({ place }: { place: PlaceRow }) {
   const [status, setStatus] = useState<Status>(place.status);
+  // Keep the menu in step when the status changes on the server (e.g. after "Message on WhatsApp").
+  const [shownStatus, setShownStatus] = useState<Status>(place.status);
+  if (place.status !== shownStatus) {
+    setShownStatus(place.status);
+    setStatus(place.status);
+  }
   const [notes, setNotes] = useState(place.notes ?? "");
   const [result, setResult] = useState<PlaceResult | null>(null);
   const [pending, startTransition] = useTransition();
+  const [language, setLanguage] = useState<Language>(place.whatsapp?.language ?? "en");
   const d = place.details;
+  const other = LANGUAGES.find((l) => l !== language) ?? "en";
+  const links = place.whatsapp?.links[language];
+  const canMessage = !NO_MESSAGE_STATUSES.includes(place.status);
+  const firstLink = canMessage && place.status !== "messaged" ? links?.first : null;
+  const followUpLink = place.followUpDue ? links?.followUp : null;
 
   const save = (work: () => Promise<PlaceResult>) =>
     startTransition(async () => {
@@ -71,20 +102,10 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
             {d.phone ? (
               <p className="flex flex-wrap items-center gap-3">
                 <span>{d.phone}</span>
-                {d.links && (
-                  <>
-                    <a className="inline-flex items-center gap-1 underline" href={d.links.tel}>
-                      <Phone className="size-3.5" /> Call
-                    </a>
-                    <a
-                      className="inline-flex items-center gap-1 underline"
-                      href={d.links.whatsapp}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <MessageCircle className="size-3.5" /> WhatsApp
-                    </a>
-                  </>
+                {d.tel && (
+                  <a className="inline-flex items-center gap-1 underline" href={d.tel}>
+                    <Phone className="size-3.5" /> Call
+                  </a>
                 )}
               </p>
             ) : (
@@ -105,6 +126,61 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
         )}
       </div>
 
+      {/* WhatsApp: opens with the message typed in; the team member presses Send. */}
+      {place.whatsapp && (firstLink || followUpLink || place.messagedAt) && (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+          {firstLink && (
+            <Button size="sm" asChild>
+              <a
+                href={firstLink}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => save(() => markMessaged(place.placeId))}
+              >
+                <MessageCircle className="size-3.5" /> Message on WhatsApp
+              </a>
+            </Button>
+          )}
+          {followUpLink && (
+            <Button size="sm" asChild>
+              <a
+                href={followUpLink}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => save(() => markFollowedUp(place.placeId))}
+              >
+                <MessageCircle className="size-3.5" /> Follow up on WhatsApp
+              </a>
+            </Button>
+          )}
+          {(firstLink || followUpLink) && place.whatsapp.links[other].first && (
+            <button type="button" className="text-xs underline" onClick={() => setLanguage(other)}>
+              {LANGUAGE_LABELS[other]}
+            </button>
+          )}
+          {place.messagedAt && (
+            <span className="text-xs text-muted-foreground">
+              Messaged {place.messagedAt}
+              {place.messagedBy ? ` by ${place.messagedBy}` : ""}
+              {place.followedUpAt ? ` · followed up ${place.followedUpAt}` : place.followUpDue ? " · follow-up due" : ""}
+              {place.status === "messaged" && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    className="underline"
+                    disabled={pending}
+                    onClick={() => save(() => undoMessaged(place.placeId, Boolean(place.followedUpAt)))}
+                  >
+                    Undo
+                  </button>
+                </>
+              )}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Ours: the search it came from, status and notes. */}
       <div className="space-y-2 border-t pt-2">
         <p className="text-xs text-muted-foreground">
@@ -122,9 +198,9 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
                 save(() => setPlaceStatus(place.placeId, next));
               }}
             >
-              {STATUS_OPTIONS.map(([value, label]) => (
+              {PLACE_STATUSES.map((value) => (
                 <option key={value} value={value}>
-                  {label}
+                  {PLACE_STATUS_LABELS[value]}
                 </option>
               ))}
             </NativeSelect>
