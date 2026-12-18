@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   defaultLanguage,
   fillTemplate,
-  hasOptOut,
   internationalDigits,
   pickTemplate,
   type Template,
@@ -41,15 +40,6 @@ describe("fillTemplate", () => {
   it("keeps the greeting readable without a name", () => {
     expect(fillTemplate("Hi {name}, hello", { name: null, city: "Austin", type: "gym" })).toBe("Hi there, hello");
     expect(fillTemplate("مرحباً {name}، أهلاً", { name: " ", city: "Riyadh", type: "gym" }, "ar")).toBe("مرحباً، أهلاً");
-  });
-});
-
-describe("hasOptOut", () => {
-  it("finds the English or Arabic opt-out word", () => {
-    expect(hasOptOut("Reply STOP and I won't message again.")).toBe(true);
-    expect(hasOptOut("أرسلوا «توقف».")).toBe(true);
-    expect(hasOptOut("Would you like an example?")).toBe(false);
-    expect(hasOptOut("Unstoppable growth")).toBe(false);
   });
 });
 

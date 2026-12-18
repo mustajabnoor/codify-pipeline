@@ -8,7 +8,6 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   ANY_CATEGORY,
   fillTemplate,
-  hasOptOut,
   type Language,
   LANGUAGE_LABELS,
   LANGUAGES,
@@ -82,11 +81,6 @@ export function TemplatesForm({ templates, categories }: { templates: Template[]
                     placeholder={category === ANY_CATEGORY ? "" : "Empty: uses the message for any type"}
                     onChange={(e) => setBodies({ ...bodies, [key]: e.target.value })}
                   />
-                  {shown && !hasOptOut(shown) && (
-                    <p className="text-destructive">
-                      Add an opt-out line (&ldquo;Reply STOP…&rdquo; / &ldquo;أرسلوا «توقف»&rdquo;).
-                    </p>
-                  )}
                   {shown && (
                     <div className="rounded-md bg-muted p-2 whitespace-pre-wrap" dir={language === "ar" ? "rtl" : "ltr"}>
                       <p className="mb-1 text-xs text-muted-foreground" dir="ltr">

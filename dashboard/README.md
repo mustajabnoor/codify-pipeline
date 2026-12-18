@@ -256,7 +256,7 @@ To stop it: `select private.unschedule_send_queue();`. Dev never gets the job.
   - Messages open in Arabic for Saudi Arabia, UAE and Qatar and in English elsewhere; the link next to the button switches language.
   - Use a **WhatsApp Business** number and keep to about 25 a day: WhatsApp restricts numbers that many people block or report. The page counts today's messages and warns past 25.
   - When someone replies STOP or isn't interested, set **Not interested**; if WhatsApp says the number isn't on WhatsApp, set **No WhatsApp**. Neither gets the button again.
-- **Message templates** (`/places/messages`, linked from the page): one per business type, in English and Arabic, plus a follow-up. `{name}` is the business's name on Google Maps (filled in when the button is shown, never stored), `{city}` and `{type}` are the search's city and type. A type without its own message uses the one for any type. Keep the opt-out line.
+- **Message templates** (`/places/messages`, linked from the page): one per business type, in English and Arabic, plus a follow-up. `{name}` is the business's name on Google Maps (filled in when the button is shown, never stored), `{city}` and `{type}` are the search's city and type. A type without its own message uses the one for any type. WhatsApp messages have no opt-out line; when someone says no, set **Not interested**.
 - **Cost:** each business shown is one Place Details request. Google gives 1,000 a month free, then charges about $0.02 each, so about $0.40 for a page of 20.
 
 ### Setup
@@ -264,7 +264,7 @@ To stop it: `select private.unschedule_send_queue();`. Dev never gets the job.
 1. Apply `supabase/migrations/20261218090000_google_maps_places.sql` to dev, then prod. On prod, run `select private.schedule_workflows();` to add the weekly job (Tuesday 10:15 PKT).
 2. In Google Cloud, enable **Places API (New)** for the key and set a budget alert (e.g. $75 a month). Searches cost about $50 a month after the free 1,000.
 3. Add `GOOGLE_PLACES_API_KEY` as a GitHub Actions secret (the agent) and in Vercel **Production** (the page, server only), then redeploy.
-4. Apply `supabase/migrations/20261220090000_places_whatsapp.sql` (WhatsApp messages and templates) to dev, then prod.
+4. Apply `supabase/migrations/20261220090000_places_whatsapp.sql` (WhatsApp messages and templates) and `20261221090000_whatsapp_no_opt_out.sql` to dev, then prod.
 5. On the Sources page, switch on **Google Maps**. To fill the list sooner, run GitHub → Actions → **Google Maps** (try **Dry run** first).
 
 ## Do not contact
