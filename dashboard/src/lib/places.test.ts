@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { parseDetails, phoneLinks, placesKey } from "./places";
+import { parseDetails, placesKey, telLink } from "./places";
 
 describe("parseDetails", () => {
   it("reads Places API (New) fields, including localized text objects", () => {
@@ -35,15 +35,15 @@ describe("parseDetails", () => {
   });
 });
 
-describe("phoneLinks", () => {
-  it("builds tel and WhatsApp links from an international number", () => {
-    expect(phoneLinks("+1 512-555-0100")).toEqual({ tel: "tel:+15125550100", whatsapp: "https://wa.me/15125550100" });
-    expect(phoneLinks("+971 4 123 4567")?.whatsapp).toBe("https://wa.me/97141234567");
+describe("telLink", () => {
+  it("builds a tel: link from an international number", () => {
+    expect(telLink("+1 512-555-0100")).toBe("tel:+15125550100");
+    expect(telLink("+971 4 123 4567")).toBe("tel:+97141234567");
   });
 
   it("refuses numbers without a country code", () => {
-    expect(phoneLinks("(512) 555-0100")).toBeNull();
-    expect(phoneLinks(null)).toBeNull();
+    expect(telLink("(512) 555-0100")).toBeNull();
+    expect(telLink(null)).toBeNull();
   });
 });
 

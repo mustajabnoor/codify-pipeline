@@ -1,5 +1,7 @@
 import "server-only";
 
+import { internationalDigits } from "./whatsapp";
+
 /**
  * Local businesses (Google Maps). The agent stores only place IDs: Google Maps
  * Platform Terms forbid copying business names, addresses or other places
@@ -7,15 +9,7 @@ import "server-only";
  * from Google (Place Details, Places API New) each time the page is shown, are
  * never stored or cached, and are shown with Google Maps attribution.
  */
-export const PLACE_STATUSES = ["new", "called", "interested", "not_interested", "dismissed"] as const;
-export type PlaceStatus = (typeof PLACE_STATUSES)[number];
-export const PLACE_STATUS_LABELS: Record<PlaceStatus, string> = {
-  new: "New",
-  called: "Called",
-  interested: "Interested",
-  not_interested: "Not interested",
-  dismissed: "Dismissed",
-};
+export { PLACE_STATUS_LABELS, PLACE_STATUSES, type PlaceStatus } from "./whatsapp";
 
 const DETAILS_URL = "https://places.googleapis.com/v1/places/";
 export const DETAILS_FIELDS = [
@@ -69,11 +63,10 @@ export function parseDetails(json: unknown): PlaceDetails {
   };
 }
 
-/** A tel: / WhatsApp link from the international number ("+1 512-555-0100"). */
-export function phoneLinks(international: string | null): { tel: string; whatsapp: string } | null {
-  const digits = international?.replace(/[^\d+]/g, "") ?? "";
-  if (!/^\+\d{7,15}$/.test(digits)) return null;
-  return { tel: `tel:${digits}`, whatsapp: `https://wa.me/${digits.slice(1)}` };
+/** A tel: link from the international number ("+1 512-555-0100"). */
+export function telLink(international: string | null): string | null {
+  const digits = internationalDigits(international);
+  return digits ? `tel:+${digits}` : null;
 }
 
 const PLACE_ID = /^[A-Za-z0-9_-]{10,300}$/;
