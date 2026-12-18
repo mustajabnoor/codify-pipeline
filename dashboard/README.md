@@ -196,8 +196,11 @@ or a start time, and whether to **include risky / unverified addresses**, then
   may have sent without confirming stays sent and the timeline says to check
   Gmail's Sent folder or the sequence in Apollo. If the sender isn't set up,
   the rest of the queue is cancelled.
-- **Cancel:** "Cancel all" on the Leads list's Send queue strip, or "Remove
-  from queue" on a lead. Pressing Send on a queued lead sends it now instead.
+- **See the queue:** the **Send queue** page (`/leads/queue`, linked from the
+  Leads page) lists only the queued emails, in the order they will go, with
+  time, company, recipient, subject and who queued them.
+- **Cancel:** "Cancel all" on the Leads list's Send queue strip or the Send
+  queue page, "Remove" on that page, or "Remove from queue" on a lead. Pressing Send on a queued lead sends it now instead.
 - The timeline records `email_queued`, `email_unqueued`, and the send itself
   as `email_sent` / `email_sequenced` "(queued)", with the person who queued
   it as the actor.

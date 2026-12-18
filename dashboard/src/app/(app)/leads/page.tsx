@@ -20,9 +20,14 @@ export default function LeadsPage({ searchParams }: PageProps<"/leads">) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-xl font-semibold">Leads</h1>
-        <Link href="/places" className="text-sm underline">
-          Local businesses without a website →
-        </Link>
+        <span className="flex flex-wrap gap-x-4 text-sm">
+          <Link href="/leads/queue" className="underline">
+            Send queue
+          </Link>
+          <Link href="/places" className="underline">
+            Local businesses without a website →
+          </Link>
+        </span>
       </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Loading leads…</p>}>
         <Leads searchParams={searchParams} />

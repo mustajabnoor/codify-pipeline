@@ -1,6 +1,7 @@
 "use client";
 
 import { Send } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -147,7 +148,9 @@ export function QueueStrip({ count, next, last }: { count: number; next: string;
 
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm">
-      <span className="font-medium">Send queue</span>
+      <Link href="/leads/queue" className="font-medium underline">
+        Send queue
+      </Link>
       <span className="text-muted-foreground">
         {count} {count === 1 ? "email" : "emails"} · next {formatDateTime(next)}
         {count > 1 && ` · last ${formatDateTime(last)}`}
