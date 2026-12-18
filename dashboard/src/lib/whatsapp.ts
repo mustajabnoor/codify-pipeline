@@ -74,11 +74,6 @@ export function fillTemplate(body: string, values: TemplateValues, language: Lan
     .replace(/ +([،,])/g, "$1");
 }
 
-/** Whether a template keeps an opt-out line (§11: every outreach allows an opt-out). */
-export function hasOptOut(body: string): boolean {
-  return /\bSTOP\b/i.test(body) || body.includes("توقف");
-}
-
 /** International number ("+966 11 123 4567") → its digits, or null without a country code. */
 export function internationalDigits(international: string | null): string | null {
   const digits = international?.replace(/[^\d+]/g, "") ?? "";

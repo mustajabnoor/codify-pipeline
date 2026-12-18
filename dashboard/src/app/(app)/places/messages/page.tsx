@@ -24,7 +24,7 @@ export default function MessagesPage() {
         <p className="text-sm text-muted-foreground">
           &ldquo;Message on WhatsApp&rdquo; opens WhatsApp with one of these typed in, and you press Send. Nothing is
           sent from the dashboard. Use {"{name}"} for the business&apos;s name on Google Maps, {"{city}"} and{" "}
-          {"{type}"}. A business type without its own message uses the one for any type. Keep the opt-out line.
+          {"{type}"}. A business type without its own message uses the one for any type.
         </p>
       </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Loading templates…</p>}>
