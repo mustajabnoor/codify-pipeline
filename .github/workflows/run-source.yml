@@ -35,6 +35,8 @@ jobs:
       MILLIONVERIFIER_API_KEY: ${{ secrets.MILLIONVERIFIER_API_KEY }}
       # Product launches; unused while Product Hunt is locked (CLAUDE.md §4).
       PRODUCTHUNT_TOKEN: ${{ secrets.PRODUCTHUNT_TOKEN }}
+      # Google Maps (Places API): place IDs only, see agent/sources/google_maps.py.
+      GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

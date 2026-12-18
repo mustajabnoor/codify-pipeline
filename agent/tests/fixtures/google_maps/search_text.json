@@ -1,0 +1,10 @@
+{
+  "places": [
+    {"id": "ChIJnoWebsite0001", "businessStatus": "OPERATIONAL"},
+    {"id": "ChIJhasWebsite002", "businessStatus": "OPERATIONAL", "websiteUri": "https://example-plumbing.com/"},
+    {"id": "ChIJclosedBiz0003", "businessStatus": "CLOSED_PERMANENTLY"},
+    {"id": "ChIJnoWebsite0004"},
+    {"id": "ChIJtempClosed005", "businessStatus": "CLOSED_TEMPORARILY"},
+    {"businessStatus": "OPERATIONAL"}
+  ]
+}

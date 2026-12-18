@@ -152,6 +152,20 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"places": {
+                  Row: {
+                    "category": string,"city": string,"country": string,"created_at": string,"first_seen_at": string,"last_seen_at": string,"notes": string | null,"place_id": string,"status": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "category": string,"city": string,"country": string,"created_at"?: string,"first_seen_at"?: string,"last_seen_at"?: string,"notes"?: string | null,"place_id": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "category"?: string,"city"?: string,"country"?: string,"created_at"?: string,"first_seen_at"?: string,"last_seen_at"?: string,"notes"?: string | null,"place_id"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"signals": {
                   Row: {
                     "created_at": string,"detected_at": string,"id": string,"lead_id": string,"metadata": NonNullable<Json>,"platform": string | null,"raw_text": string | null,"signal_type": string,"source": Database["public"]['Enums']["lead_source"],"source_url": string,"title": string | null,"updated_at": string

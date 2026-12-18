@@ -197,8 +197,8 @@ $$;
 -- or start a workflow.
 do $$
 begin
-  if (select count(*) from private.workflow_schedules) <> 6 then
-    raise exception 'private.workflow_schedules should list 6 workflows';
+  if (select count(*) from private.workflow_schedules) <> 7 then
+    raise exception 'private.workflow_schedules should list 7 workflows';
   end if;
 end;
 $$;
@@ -319,5 +319,61 @@ begin
   end if;
 end;
 $$;
+
+-- Google Maps places: members read and change only status / notes /
+-- updated_by; non-members and anon see nothing.
+insert into public.places (place_id, country, city, category)
+values ('ChIJtest123', 'United States', 'Austin', 'plumber');
+set role authenticated;
+do $$ begin perform set_config('request.jwt.claims', '{"email": "owner@example.com"}', false); end $$;
+do $$
+declare
+  n int;
+begin
+  if (select count(*) from public.places) <> 1 then
+    raise exception 'a team member should see places';
+  end if;
+  update public.places set status = 'called', notes = 'left a voicemail', updated_by = 'owner@example.com';
+  get diagnostics n = row_count;
+  if n <> 1 then
+    raise exception 'a team member should be able to set status and notes';
+  end if;
+  begin
+    update public.places set city = 'Dallas';
+    raise exception 'team members must not change a place''s labels';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.places (place_id, country, city, category) values ('x', 'a', 'b', 'c');
+    raise exception 'team members must not add places';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.places set status = 'bogus';
+    raise exception 'status must be one of the listed values';
+  exception when check_violation then null;
+  end;
+end;
+$$;
+do $$ begin perform set_config('request.jwt.claims', '{"email": "stranger@example.com"}', false); end $$;
+do $$
+begin
+  if (select count(*) from public.places) <> 0 then
+    raise exception 'a non-member must not see places';
+  end if;
+end;
+$$;
+reset role;
+set role anon;
+do $$
+begin
+  begin
+    perform 1 from public.places;
+    raise exception 'anon must not read places';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+reset role;
 
 select 'rls smoke test passed' as result;

@@ -25,6 +25,8 @@ from agent.core.slack import SlackNotifier
 from agent.enrich.enricher import PROVIDER_ORDER, Enricher
 from agent.enrich.providers import Apollo, ContactFinder, Hunter, MillionVerifier, Prospeo
 from agent.sources.base import Source
+from agent.sources.google_maps import PLATFORM as GOOGLE_MAPS
+from agent.sources.google_maps import GoogleMapsSource
 from agent.sources.registry import SOURCES, get_source
 from agent.summary import build_summary, summary_payload
 
@@ -214,6 +216,9 @@ def _collect(
 ) -> None:
     # Inside the recorder so a missing key is logged as a failed run.
     settings.require(*source_cls.required_settings, scope=name)
+    if source_cls is GoogleMapsSource:
+        _collect_places(settings, repo, run, config_dicts, platforms)
+        return
     assess = build_assessor(
         settings,
         run,
@@ -260,6 +265,31 @@ def _collect(
                 run.count_item(platform, new_lead=action is Action.CREATE_LEAD)
     if assess is not None:
         score_backlog(name, repo, run, assess)
+
+
+def _collect_places(
+    settings: Settings,
+    repo: Repository,
+    run: RunRecorder,
+    config_dicts: list[dict[str, Any]],
+    platforms: list[str] | None,
+) -> None:
+    """Google Maps fills the places worklist (place IDs only), not leads:
+    no AI, no contact search."""
+    source = GoogleMapsSource(
+        settings,
+        report_error=run.record_error,
+        enabled_platforms=platforms,
+        on_fetched=run.platform_fetched,
+    )
+    for config in config_dicts:
+        _searches, new, known = source.collect_places(config, repo.save_places)
+        run.stats.items_seen += new + known
+        run.stats.leads_new += new
+        run.stats.leads_skipped += known
+        if run_platform := run.platforms.get(GOOGLE_MAPS):
+            run_platform.items_seen += new + known
+            run_platform.leads_new += new
 
 
 def score_backlog(

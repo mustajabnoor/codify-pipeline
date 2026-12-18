@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Protocol, TextIO
+from typing import TYPE_CHECKING, Any, Protocol, TextIO
 from uuid import UUID, uuid4
 
 from agent.core.config import Settings
@@ -21,6 +21,9 @@ from agent.core.dedupe import DedupeLookup
 from agent.core.errors import DuplicateLeadError, DuplicateSignalError
 from agent.core.models import LeadCandidate, LeadSource, RunStats, RunStatus, SourceConfig
 from agent.core.platforms import PlatformRun
+
+if TYPE_CHECKING:
+    from agent.sources.google_maps import FoundPlace
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +97,11 @@ class Repository(DedupeLookup, Protocol):
 
     def add_signal(self, lead_id: UUID, candidate: LeadCandidate) -> None:
         """Attach a new signal (and any new emailed contacts) to an existing lead."""
+        ...
+
+    def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
+        """Add new Google Maps place IDs to the places worklist; known ones get
+        last_seen_at. Returns (new, known)."""
         ...
 
     def start_run(self, source: str) -> UUID | None: ...
@@ -173,6 +181,17 @@ def _run_row(status: RunStatus, stats: RunStats) -> dict[str, Any]:
     return row
 
 
+def _place_row(place: "FoundPlace") -> dict[str, Any]:
+    """Only the place ID and our own search labels: Google's terms allow
+    keeping place IDs, not the business's details."""
+    return {
+        "place_id": place.place_id,
+        "country": place.country,
+        "city": place.city,
+        "category": place.category,
+    }
+
+
 def _platform_row(run: PlatformRun) -> dict[str, Any]:
     return {
         "last_run_at": datetime.now(UTC).isoformat(),
@@ -230,7 +249,22 @@ class MemoryRepository:
         self.dnc_domains: set[str] = set()
         self.platforms: list[PlatformRow] = []
         self.platform_runs: list[PlatformRun] = []
+        self.places: dict[str, dict[str, Any]] = {}  # by place_id
         self.ai_on = True
+
+    def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
+        now = datetime.now(UTC).isoformat()
+        new = known = 0
+        for place in places:
+            if place.place_id in self.places:
+                self.places[place.place_id]["last_seen_at"] = now
+                known += 1
+            else:
+                self.places[place.place_id] = {
+                    **_place_row(place), "first_seen_at": now, "last_seen_at": now,
+                }  # fmt: skip
+                new += 1
+        return new, known
 
     def is_do_not_contact(self, *, domains: Sequence[str], emails: Sequence[str]) -> bool:
         return bool(self.dnc_domains.intersection(domains) or self.dnc_emails.intersection(emails))
@@ -491,6 +525,15 @@ class DryRunRepository(MemoryRepository):
             }
         )
 
+    def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
+        lookup = getattr(self._reader, "known_place_ids", None)
+        known_ids = lookup([p.place_id for p in places]) if lookup else set()
+        fresh = [p for p in places if p.place_id not in known_ids and p.place_id not in self.places]
+        for place in fresh:
+            self._emit({"action": "add_place", "place": _place_row(place)})
+        new, known = super().save_places(fresh)
+        return new, known + len(places) - len(fresh)
+
     def start_run(self, source: str) -> UUID | None:
         return None
 
@@ -581,6 +624,29 @@ class SupabaseRepository:
     def ai_enabled(self) -> bool:
         rows = self._db.table("app_settings").select("ai_enabled").limit(1).execute().data
         return bool(rows[0]["ai_enabled"]) if rows else True
+
+    def known_place_ids(self, place_ids: Sequence[str]) -> set[str]:
+        known: set[str] = set()
+        for start in range(0, len(place_ids), 100):
+            chunk = list(place_ids[start : start + 100])
+            rows = self._db.table("places").select("place_id").in_("place_id", chunk).execute().data
+            known.update(row["place_id"] for row in rows)
+        return known
+
+    def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
+        if not places:
+            return 0, 0
+        known = self.known_place_ids([p.place_id for p in places])
+        fresh = [_place_row(p) for p in places if p.place_id not in known]
+        if fresh:
+            self._db.table("places").upsert(
+                fresh, on_conflict="place_id", ignore_duplicates=True
+            ).execute()
+        if known:
+            self._db.table("places").update({"last_seen_at": datetime.now(UTC).isoformat()}).in_(
+                "place_id", sorted(known)
+            ).execute()
+        return len(fresh), len(known)
 
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
         for run in runs:
