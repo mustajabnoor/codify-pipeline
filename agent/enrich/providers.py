@@ -182,6 +182,21 @@ class Hunter:
     def reveal(self, person: Person) -> Person | None:
         return person  # Hunter lists people with their emails
 
+    def company_domain(self, company: str) -> tuple[str | None, str | None]:
+        """The domain Hunter knows for a company name, and the organization
+        name it lists there (callers check it matches). Domain Search by
+        company; one credit when it returns an email."""
+        params = {"company": company, "limit": "1"}
+        data = _get(self._client, "Hunter", f"{HUNTER_URL}/domain-search", params)
+        row = data.get("data") or {}
+        domain, organization = row.get("domain"), row.get("organization")
+        return (
+            domain.strip() if isinstance(domain, str) and domain.strip() else None,
+            organization.strip()
+            if isinstance(organization, str) and organization.strip()
+            else None,
+        )
+
 
 class Apollo:
     """People search (no credits, no emails), then People Enrichment by id
