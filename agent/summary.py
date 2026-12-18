@@ -16,7 +16,6 @@ WINDOW = timedelta(hours=24)
 MISSED_AFTER = timedelta(hours=26)
 # Sources that run less often (dashboard/src/lib/health.ts mirrors this).
 MISSED_AFTER_BY_SOURCE = {
-    "database_search": timedelta(days=7, hours=2),
     "google_maps": timedelta(days=7, hours=2),
 }
 HIGH_SCORE = 8

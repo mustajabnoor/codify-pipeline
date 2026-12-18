@@ -93,21 +93,31 @@ def test_missed_source_is_flagged() -> None:
 
 def test_weekly_source_has_a_week() -> None:
     repo = make_repo()
-    repo.source_configs.append(SourceConfig(source=LeadSource.DATABASE_SEARCH, name="default"))
+    repo.source_configs.append(SourceConfig(source=LeadSource.GOOGLE_MAPS, name="default"))
     add_run(repo, "job_posting", "success", hours_ago=1)
     add_run(repo, "job_posting", "partial", hours_ago=30, errors=[{"m": 1}])  # outside 26h
-    add_run(repo, "database_search", "success", hours_ago=6 * 24, leads_new=4)
+    add_run(repo, "google_maps", "success", hours_ago=6 * 24, leads_new=4)
     health = {h.source: h for h in build_summary(repo, NOW).health}
-    assert not health["database_search"].missed
-    assert health["database_search"].leads_new == 4
+    assert not health["google_maps"].missed
+    assert health["google_maps"].leads_new == 4
     assert (health["job_posting"].runs, health["job_posting"].errors) == (1, 0)
 
     repo.runs.clear()
-    add_run(repo, "database_search", "success", hours_ago=7 * 24 + 3)
+    add_run(repo, "google_maps", "success", hours_ago=7 * 24 + 3)
+    summary = build_summary(repo, NOW)
+    assert {h.source: h for h in summary.health}["google_maps"].missed
+    body = json.dumps(summary_payload(summary))
+    assert ":rotating_light: *google_maps*: no run in the last 7 days" in body
+
+
+def test_database_search_is_daily() -> None:
+    repo = make_repo()
+    repo.source_configs.append(SourceConfig(source=LeadSource.DATABASE_SEARCH, name="default"))
+    add_run(repo, "database_search", "success", hours_ago=27)
     summary = build_summary(repo, NOW)
     assert {h.source: h for h in summary.health}["database_search"].missed
     body = json.dumps(summary_payload(summary))
-    assert ":rotating_light: *database_search*: no run in the last 7 days" in body
+    assert ":rotating_light: *database_search*: no run in the last 26h" in body
 
 
 def test_payload_for_a_busy_day() -> None:

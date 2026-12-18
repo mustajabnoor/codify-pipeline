@@ -5,7 +5,6 @@ import type { Json } from "@/lib/database.types";
 // schedule; weekly sources get a week.
 export const MISSED_AFTER_HOURS = 26;
 export const MISSED_AFTER_HOURS_BY_SOURCE: Record<string, number> = {
-  database_search: 7 * 24 + 2,
   google_maps: 7 * 24 + 2,
 };
 export const WINDOW_DAYS = 7;
