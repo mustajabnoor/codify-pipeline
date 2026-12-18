@@ -54,7 +54,8 @@ insert into public.source_configs (source, name, config, schedule, enabled) valu
       "max_amount_sold": 20000000,
       "max_age_days": 120,
       "max_new_per_run": 25,
-      "apollo_lookups_per_run": 10,
+      "apollo_lookups_per_run": 25,
+      "hunter_lookups_per_run": 2,
       "request_delay_seconds": 0.25
     },
     "rss_feeds": [],

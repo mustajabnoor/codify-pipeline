@@ -44,7 +44,9 @@ from pydantic import ValidationError
 from agent.core.b2b import ApolloAPI, ProviderError, ProviderStopped
 from agent.core.http import get_with_retry, http_client
 from agent.core.models import LeadCandidate
+from agent.core.normalize import normalize_domain
 from agent.core.text import has_phrase, truncate
+from agent.enrich.providers import Hunter
 from agent.sources.database import Company, parse_apollo
 
 PLATFORM = "sec_form_d"
@@ -65,7 +67,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_amount_sold": 20_000_000,
     "max_age_days": 120,
     "max_new_per_run": 25,
-    "apollo_lookups_per_run": 10,
+    "apollo_lookups_per_run": 25,
+    # Hunter's free plan has 50 credits a month, shared with contact finding.
+    "hunter_lookups_per_run": 2,
     "request_delay_seconds": 0.25,
 }  # fmt: skip
 
@@ -406,8 +410,9 @@ def to_candidate(
         "ai_prompts": {"extract": EXTRACT_MARK},
     }
     if company is not None:
-        metadata["provider_id"] = company.ref
-        metadata["website_from"] = "apollo"
+        if company.ref:
+            metadata["provider_id"] = company.ref
+        metadata["website_from"] = company.platform
     executives = [p for p in filing.people if p.is_executive] or filing.people
     return LeadCandidate.model_validate(
         {
@@ -453,6 +458,7 @@ class FormDCollector:
         is_known_url: Callable[[str], bool],
         fetched: Callable[[str], None],
         apollo_key: str | None,
+        hunter_key: str | None = None,
         transport: httpx.BaseTransport | None = None,
         log: Any,
         today: date | None = None,
@@ -464,6 +470,7 @@ class FormDCollector:
         self.is_known_url = is_known_url
         self.fetched = fetched
         self.apollo_key = apollo_key
+        self.hunter_key = hunter_key
         self.transport = transport
         self.log = log
         self.today = today or _today()
@@ -569,8 +576,12 @@ class FormDCollector:
     ) -> Iterator[LeadCandidate]:
         budget = int(self.config["apollo_lookups_per_run"])
         api = ApolloAPI(self.apollo_key, self.transport) if self.apollo_key else None
-        if api is None and wanted:
-            self.log.warning("no APOLLO_API_KEY: Form D leads are saved without a website")
+        hunter_budget = int(self.config.get("hunter_lookups_per_run", 0))
+        hunter = Hunter(self.hunter_key, self.transport) if self.hunter_key else None
+        if api is None and hunter is None and wanted:
+            self.log.warning(
+                "no APOLLO_API_KEY or HUNTER_API_KEY: Form D leads are saved without a website"
+            )
         for filing, entry in wanted:
             company = None
             if api is not None and budget > 0:
@@ -585,10 +596,20 @@ class FormDCollector:
                         f"Apollo company lookup failed: {exc}", cik=filing.cik, platform=PLATFORM
                     )
             elif api is not None and budget == 0:
-                self.log.info(
-                    "apollo_lookups_per_run reached; the rest are saved without a website"
-                )
+                self.log.info("apollo_lookups_per_run reached")
                 budget = -1
+            # Apollo didn't know it: ask Hunter (same exact-name rule).
+            if company is None and hunter is not None and hunter_budget > 0:
+                hunter_budget -= 1
+                try:
+                    company = self._hunter_company(hunter, filing)
+                except ProviderStopped as exc:
+                    self.report_error(f"Hunter stopped for this run: {exc}", platform=PLATFORM)
+                    hunter = None
+                except ProviderError as exc:
+                    self.report_error(
+                        f"Hunter company lookup failed: {exc}", cik=filing.cik, platform=PLATFORM
+                    )
             try:
                 yield to_candidate(filing, entry, company)
             except ValidationError as exc:
@@ -597,6 +618,19 @@ class FormDCollector:
                     cik=filing.cik,
                     platform=PLATFORM,
                 )
+
+    def _hunter_company(self, hunter: Hunter, filing: FormDFiling) -> Company | None:
+        """Hunter's domain for the company name, accepted only when the
+        organization it lists has the same normalized name."""
+        domain, organization = hunter.company_domain(search_name(filing.name))
+        domain = normalize_domain(domain)
+        if not domain or not organization:
+            self.log.info("%s: Hunter knows no website", filing.name)
+            return None
+        if normalize_company_name(organization) != normalize_company_name(filing.name):
+            self.log.info("%s: Hunter's match %r isn't the same name", filing.name, organization)
+            return None
+        return Company(platform="hunter", ref="", name=organization, domain=domain, enriched=False)
 
     def _apollo_company(self, api: ApolloAPI, filing: FormDFiling) -> Company | None:
         """Search by name (1 credit), then enrich the match (1 credit)."""

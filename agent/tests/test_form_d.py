@@ -36,6 +36,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "form_d"
 INDEX = (FIXTURES / "form.20261216.idx").read_text()
 TODAY = date(2026, 12, 17)
 APOLLO = "https://api.apollo.io/api/v1"
+HUNTER_URL = "https://api.hunter.io/v2/domain-search"
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 
 # Accession -> what the filing is.
@@ -218,6 +219,7 @@ def run(
     monkeypatch: pytest.MonkeyPatch,
     *,
     apollo_key: str | None = "k",
+    hunter_key: str | None = None,
     edgar: dict[str, httpx.Response] | None = None,
     repo: MemoryRepository | None = None,
     **config: Any,
@@ -240,6 +242,8 @@ def run(
                 short_description="AI agents for back-office work.",
             )  # fmt: skip
             return httpx.Response(200, json={"organization": org})
+        if url.startswith(HUNTER_URL) and callable(edgar.get(HUNTER_URL)):
+            return edgar[HUNTER_URL](request)  # type: ignore[operator]
         return edgar.get(url, httpx.Response(404))
 
     monkeypatch.setattr(FundingNewsSource, "transport", httpx.MockTransport(handle))
@@ -249,7 +253,7 @@ def run(
     form_config = {**DEFAULT_CONFIG, "request_delay_seconds": 0, **config}
     full = {**FundingNewsSource.default_config, "form_d": form_config}
     repo.source_configs = [SourceConfig(source=LeadSource.FUNDING, name="default", config=full)]
-    settings = Settings(_env_file=None, apollo_api_key=apollo_key)
+    settings = Settings(_env_file=None, apollo_api_key=apollo_key, hunter_api_key=hunter_key)
     # Score 5: kept, but below the contact search (no enrichment calls).
     ai = FakeAI(score=5)
     status = cli.run_source("funding", settings=settings, repo=repo, dry_run=False, ai=ai)
@@ -287,6 +291,62 @@ def test_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
     assert signal["metadata"]["ai_prompts"]["extract"] == "provider_data"
     (platform_run,) = [p for p in repo.platform_runs if p.key == "sec_form_d"]
     assert (platform_run.fetched, platform_run.leads_new) == (True, 2)
+
+
+def hunter_answer(organization: str | None, domain: str | None) -> dict[str, Any]:
+    return {"data": {"domain": domain, "organization": organization, "emails": []}, "meta": {}}
+
+
+def test_hunter_finds_the_website_apollo_doesnt_know(monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar = routes()
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["company"])
+        if request.url.params["company"] == "Acclaim Software":
+            return httpx.Response(
+                200, json=hunter_answer("Acclaim Software", "acclaim-software.com")
+            )
+        return httpx.Response(200, json=hunter_answer("Someone Else", "else.com"))
+
+    edgar[HUNTER_URL] = answer  # type: ignore[assignment]
+    status, repo, _seen = run(monkeypatch, edgar=edgar, hunter_key="h")
+    assert status is RunStatus.SUCCESS
+    domains = {lead["company_name"]: lead["domain"] for lead in repo.leads.values()}
+    # Untrivial: Apollo's exact match; Acclaim: unknown to Apollo, found by Hunter.
+    assert domains == {
+        "Untrivial, Inc.": "untrivial.ai",
+        "Acclaim Software, Inc.": "acclaim-software.com",
+    }
+    # Hunter is asked only for the company Apollo didn't know, by its name
+    # without the legal suffix.
+    assert asked == ["Acclaim Software"]
+    signal = next(s for s in repo.signals.values() if s["metadata"].get("cik") == "2165715")
+    assert signal["metadata"]["website_from"] == "hunter"
+
+
+def test_hunter_match_needs_the_same_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar = routes()
+    edgar[HUNTER_URL] = lambda r: httpx.Response(  # type: ignore[assignment]
+        200, json=hunter_answer("Acclaim Software Group", "acclaimgroup.com")
+    )
+    _, repo, _ = run(monkeypatch, edgar=edgar, hunter_key="h")
+    acclaim = next(x for x in repo.leads.values() if x["company_name"].startswith("Acclaim"))
+    assert acclaim["domain"] is None
+
+
+def test_hunter_lookups_are_capped(monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar = routes()
+    calls: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.params["company"])
+        return httpx.Response(200, json=hunter_answer(None, None))
+
+    edgar[HUNTER_URL] = answer  # type: ignore[assignment]
+    # No Apollo key: every company goes to Hunter, at most 1 this run.
+    run(monkeypatch, edgar=edgar, apollo_key=None, hunter_key="h", hunter_lookups_per_run=1)
+    assert len(calls) == 1
 
 
 def test_known_companies_are_not_downloaded_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,7 +399,12 @@ def test_platform_switched_off_reads_nothing(monkeypatch: pytest.MonkeyPatch) ->
 def test_migration_seeds_the_default_config() -> None:
     (path,) = MIGRATIONS.glob("*_sec_form_d.sql")
     text = path.read_text()
-    block = text.split("$form_d$")[1]
-    assert json.loads(block) == DEFAULT_CONFIG
+    first = json.loads(text.split("$form_d$")[1])
+    # A later migration raised the Apollo lookups and added Hunter's.
+    (later,) = MIGRATIONS.glob("*_form_d_website_lookups.sql")
+    raised = later.read_text()
+    assert "'{form_d,apollo_lookups_per_run}', '25'" in raised
+    assert "'{form_d,hunter_lookups_per_run}', '2'" in raised
+    assert {**first, "apollo_lookups_per_run": 25, "hunter_lookups_per_run": 2} == DEFAULT_CONFIG
     seed = (MIGRATIONS.parent / "seed.sql").read_text()
     assert '"user_agent": "Codify Labs hello@codifylabs.org"' in seed

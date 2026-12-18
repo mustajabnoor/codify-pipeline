@@ -197,12 +197,14 @@ class FundingNewsSource(Source):
 
     def _form_d(self, config: dict[str, Any]) -> Iterable[LeadCandidate]:
         secret = self.settings.apollo_api_key
+        hunter = self.settings.hunter_api_key
         yield from FormDCollector(
             config,
             report_error=self.report_error,
             is_known_url=self.is_known_url,
             fetched=self.fetched,
             apollo_key=secret.get_secret_value() if secret else None,
+            hunter_key=hunter.get_secret_value() if hunter else None,
             transport=self.transport,
             log=self.log,
         ).collect()
