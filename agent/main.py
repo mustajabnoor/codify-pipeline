@@ -24,7 +24,7 @@ from agent.core.models import RunError, RunStats, RunStatus
 from agent.core.pipeline import Assess, process_candidate
 from agent.core.runs import RunRecorder
 from agent.core.slack import SlackNotifier
-from agent.enrich.enricher import PROVIDER_ORDER, Enricher
+from agent.enrich.enricher import MAX_LOOKUPS_PER_RUN, PROVIDER_ORDER, Enricher
 from agent.enrich.providers import Apollo, ContactFinder, Hunter, MillionVerifier, Prospeo
 from agent.sources.base import Source
 from agent.sources.google_maps import PLATFORM as GOOGLE_MAPS
@@ -68,16 +68,28 @@ def build_enricher(
     if dry_run and not enrich:
         log.info("dry run: no contact search (add --enrich to spend lookup credits)")
         return None
+    limits = dict(MAX_LOOKUPS_PER_RUN)
+    apollo_cap = repo.apollo_contact_lookups()
+    if apollo_cap is not None:
+        limits["apollo"] = apollo_cap  # set on the dashboard's Settings page
     finders: list[ContactFinder] = []
+    zero: list[str] = []
     for name in PROVIDER_ORDER:
         field, make = FINDERS[name]
         if settings.missing(field):
             continue
+        if limits.get(name) == 0:
+            zero.append(name)
+            continue
         key = getattr(settings, field)
         finders.append(make(key.get_secret_value()))
+    if zero:
+        log.info("contact search: %s set to 0 lookups per run in Settings", ", ".join(zero))
     if not finders:
-        names = ", ".join(settings.missing(*(field for field, _ in FINDERS.values())))
-        log.warning("enrichment off: missing %s; leads are saved without contacts", names)
+        missing = settings.missing(*(field for field, _ in FINDERS.values()))
+        why = [f"missing {', '.join(missing)}"] if missing else []
+        why += [f"{name} set to 0 lookups" for name in zero]
+        log.warning("enrichment off (%s); leads are saved without contacts", "; ".join(why))
         return None
     log.info("contact search: %s", " > ".join(f.name for f in finders))
     verifier = None
@@ -91,6 +103,7 @@ def build_enricher(
         verifier,
         is_blocked=lambda email: repo.is_do_not_contact(domains=[], emails=[email]),
         report_error=run.record_error,
+        max_lookups=limits,
     )
 
 

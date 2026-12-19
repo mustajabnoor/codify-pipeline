@@ -48,14 +48,14 @@ isOneToOne: false
                   ]
                 },"app_settings": {
                   Row: {
-                    "ai_enabled": boolean,"apollo_email_account": string | null,"apollo_email_account_id": string | null,"apollo_sequence_id": string | null,"apollo_sequence_name": string | null,"created_at": string,"email_sender": string,"id": boolean,"queue_gap_minutes": number,"updated_at": string,"updated_by": string | null
+                    "ai_enabled": boolean,"apollo_contact_lookups_per_run": number,"apollo_email_account": string | null,"apollo_email_account_id": string | null,"apollo_sequence_id": string | null,"apollo_sequence_name": string | null,"created_at": string,"email_sender": string,"id": boolean,"queue_gap_minutes": number,"updated_at": string,"updated_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_enabled"?: boolean,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "ai_enabled"?: boolean,"apollo_contact_lookups_per_run"?: number,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Update: {
-                    "ai_enabled"?: boolean,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "ai_enabled"?: boolean,"apollo_contact_lookups_per_run"?: number,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     

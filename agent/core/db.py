@@ -78,6 +78,11 @@ class Repository(DedupeLookup, Protocol):
         """The Claude API switch (app_settings.ai_enabled)."""
         ...
 
+    def apollo_contact_lookups(self) -> int | None:
+        """Leads per run Apollo may look up a contact for, set on the Settings
+        page (app_settings.apollo_contact_lookups_per_run); None if unknown."""
+        ...
+
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
         """Write each platform's last run (time, status, counts, first error)."""
         ...
@@ -256,6 +261,7 @@ class MemoryRepository:
         self.platform_runs: list[PlatformRun] = []
         self.places: dict[str, dict[str, Any]] = {}  # by place_id
         self.ai_on = True
+        self.apollo_contacts: int | None = None
 
     def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
         now = datetime.now(UTC).isoformat()
@@ -295,6 +301,9 @@ class MemoryRepository:
 
     def ai_enabled(self) -> bool:
         return self.ai_on
+
+    def apollo_contact_lookups(self) -> int | None:
+        return self.apollo_contacts
 
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
         self.platform_runs.extend(runs)
@@ -484,6 +493,9 @@ class DryRunRepository(MemoryRepository):
     def ai_enabled(self) -> bool:
         return self._reader.ai_enabled() if self._reader else True
 
+    def apollo_contact_lookups(self) -> int | None:
+        return self._reader.apollo_contact_lookups() if self._reader else None
+
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
         for run in runs:
             log.info(
@@ -642,6 +654,21 @@ class SupabaseRepository:
     def ai_enabled(self) -> bool:
         rows = self._db.table("app_settings").select("ai_enabled").limit(1).execute().data
         return bool(rows[0]["ai_enabled"]) if rows else True
+
+    def apollo_contact_lookups(self) -> int | None:
+        try:
+            rows = (
+                self._db.table("app_settings")
+                .select("apollo_contact_lookups_per_run")
+                .limit(1)
+                .execute()
+                .data
+            )
+        except Exception as exc:  # e.g. the migration isn't applied yet
+            log.warning("apollo_contact_lookups_per_run unreadable (%s); default used", exc)
+            return None
+        value = rows[0].get("apollo_contact_lookups_per_run") if rows else None
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
 
     def known_place_ids(self, place_ids: Sequence[str]) -> set[str]:
         known: set[str] = set()
