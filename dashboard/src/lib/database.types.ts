@@ -200,14 +200,14 @@ isOneToOne: false
                   ]
                 },"source_configs": {
                   Row: {
-                    "config": NonNullable<Json>,"created_at": string,"enabled": boolean,"id": string,"last_run_at": string | null,"name": string,"schedule": string | null,"source": Database["public"]['Enums']["lead_source"],"updated_at": string
+                    "config": NonNullable<Json>,"created_at": string,"enabled": boolean,"id": string,"last_run_at": string | null,"name": string,"schedule": string | null,"source": Database["public"]['Enums']["lead_source"],"state": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "config"?: NonNullable<Json>,"created_at"?: string,"enabled"?: boolean,"id"?: string,"last_run_at"?: string | null,"name": string,"schedule"?: string | null,"source": Database["public"]['Enums']["lead_source"],"updated_at"?: string
+                    "config"?: NonNullable<Json>,"created_at"?: string,"enabled"?: boolean,"id"?: string,"last_run_at"?: string | null,"name": string,"schedule"?: string | null,"source": Database["public"]['Enums']["lead_source"],"state"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "config"?: NonNullable<Json>,"created_at"?: string,"enabled"?: boolean,"id"?: string,"last_run_at"?: string | null,"name"?: string,"schedule"?: string | null,"source"?: Database["public"]['Enums']["lead_source"],"updated_at"?: string
+                    "config"?: NonNullable<Json>,"created_at"?: string,"enabled"?: boolean,"id"?: string,"last_run_at"?: string | null,"name"?: string,"schedule"?: string | null,"source"?: Database["public"]['Enums']["lead_source"],"state"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     

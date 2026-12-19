@@ -107,9 +107,9 @@ uv run ruff check . && uv run ruff format --check . && uv run pytest
 
 ## Scheduled runs (GitHub Actions, started by Supabase)
 
-Job postings run at 08:00 and funding news at 08:30 Pakistan time, social
-listening every 4 hours and database search on Mondays at 07:45, and a Slack
-summary follows at 09:15 (see CLAUDE.md §9). Failed or partial runs post a Slack
+Database search runs at 07:45, job postings at 08:00 and funding at 08:30
+Pakistan time, social listening every 4 hours, and a Slack summary follows at
+09:15 (see CLAUDE.md §9). Failed or partial runs post a Slack
 alert. To run a source by hand: GitHub → **Actions** → pick the workflow →
 **Run workflow** (tick *dry_run* to write nothing).
 

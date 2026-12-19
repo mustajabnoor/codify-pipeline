@@ -288,6 +288,8 @@ class SourceConfig(BaseModel):
     name: str
     config: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
+    # What the agent keeps between runs (e.g. page cursors); not settings.
+    state: dict[str, Any] = Field(default_factory=dict)
 
 
 class RunError(BaseModel):

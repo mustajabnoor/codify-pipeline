@@ -61,6 +61,9 @@ class Source(ABC):
         # None: every platform is on (no switches known, e.g. a dry run without a DB).
         self.enabled_platforms = None if enabled_platforms is None else set(enabled_platforms)
         self._on_fetched = on_fetched
+        # source_configs.state of the config being collected: set by the runner
+        # before collect(), saved after it if the source changed it (real runs).
+        self.state: dict[str, Any] = {}
 
     def platform_enabled(self, platform: str | None) -> bool:
         if platform is None or self.enabled_platforms is None:

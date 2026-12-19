@@ -2,6 +2,7 @@
 config, caps, platform failures and full runs against saved answers. The
 fixtures are invented companies in each provider's documented format."""
 
+import io
 import json
 import re
 from datetime import date
@@ -15,7 +16,7 @@ import pytest
 
 from agent import main as cli
 from agent.core.config import Settings
-from agent.core.db import MemoryRepository, PlatformRow
+from agent.core.db import DryRunRepository, MemoryRepository, PlatformRow
 from agent.core.models import LeadSource, RunStatus, SourceConfig
 from agent.sources.database import (
     DEFAULT_SEARCHES,
@@ -77,6 +78,10 @@ class Providers:
         self.prospeo_error: dict[str, tuple[int, dict[str, Any]]] = {}  # by search filter key
         self.apollo_error: tuple[int, dict[str, Any]] | None = None
         self.keys: list[str] = []
+        # Paged Apollo search answers (pages of synthetic companies), instead of
+        # the one-page fixture; lookups of these companies answer from them.
+        self.apollo_pages: list[list[dict[str, Any]]] | None = None
+        self.apollo_lookup_errors: set[str] = set()  # domains whose lookup fails
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         url = urlsplit(str(request.url))
@@ -100,15 +105,31 @@ class Providers:
             if self.apollo_error:
                 return httpx.Response(self.apollo_error[0], json=self.apollo_error[1])
             if url.path.endswith("/mixed_companies/search"):
+                if self.apollo_pages is not None:
+                    return httpx.Response(200, json=page_answer(self.apollo_pages, params))
                 return httpx.Response(200, json=fixture("apollo_search.json"))
             if url.path.endswith("/organizations/enrich"):
                 domain = dict(params)["domain"]
+                if domain in self.apollo_lookup_errors:
+                    return httpx.Response(422, json={"error": "lookup failed"})
+                if self.apollo_pages is not None:
+                    (org,) = [o for page in self.apollo_pages for o in page
+                              if o["primary_domain"] == domain]  # fmt: skip
+                    return httpx.Response(200, json={"organization": org})
                 name = {
                     "northwindlabs.com": "apollo_enrich_northwind.json",
                     "quayside.studio": "apollo_enrich_quayside_eur.json",
                 }[domain]
                 return httpx.Response(200, json=fixture(name))
         return httpx.Response(404)
+
+    def search_pages(self) -> list[int]:
+        """The Apollo search pages requested, in order."""
+        return [
+            int(dict(params)["page"])
+            for p, path, params in self.requests
+            if p == "apollo" and path.endswith("/mixed_companies/search")
+        ]
 
     def paths(self, provider: str) -> list[str]:
         return [path for p, path, _ in self.requests if p == provider]
@@ -145,8 +166,10 @@ def run(
     dry_run: bool = False,
 ) -> tuple[RunStatus, MemoryRepository]:
     repo = repo or MemoryRepository()
+    # A run after another keeps what the last one saved (page cursors).
+    state = next((c.state for c in repo.source_configs if c.name == "default"), {})
     repo.source_configs = [
-        SourceConfig(source=LeadSource.DATABASE_SEARCH, name="default", config=cfg)
+        SourceConfig(source=LeadSource.DATABASE_SEARCH, name="default", config=cfg, state=state)
     ]
     switches = {"apollo": True, "prospeo": True} if switches is None else switches
     repo.platforms = [PlatformRow(k, "database_search", on) for k, on in switches.items()]
@@ -155,6 +178,43 @@ def run(
         "database_search", settings=settings, repo=repo, dry_run=dry_run, ai=ai or FakeAI()
     )
     return status, repo
+
+
+def synthetic_pages(*sizes: int) -> list[list[dict[str, Any]]]:
+    """Apollo result pages of the given sizes: Company 1, Company 2, ..."""
+    pages, n = [], 0
+    for size in sizes:
+        pages.append([apollo_org(n + i) for i in range(1, size + 1)])
+        n += size
+    return pages
+
+
+def apollo_org(n: int) -> dict[str, Any]:
+    return {
+        "id": f"{n:024x}",
+        "name": f"Company {n}",
+        "primary_domain": f"company{n}.com",
+        "industry": "computer software",
+    }
+
+
+def page_answer(pages: list[list[dict[str, Any]]], params: list[tuple[str, str]]) -> dict[str, Any]:
+    page = int(dict(params)["page"])
+    rows = pages[page - 1] if 1 <= page <= len(pages) else []
+    return {
+        "organizations": rows,
+        "pagination": {
+            "page": page,
+            "per_page": 25,
+            "total_entries": sum(map(len, pages)),
+            "total_pages": len(pages),
+        },
+    }
+
+
+def cursor(repo: MemoryRepository, search: dict[str, Any]) -> dict[str, Any]:
+    (config,) = repo.source_configs
+    return config.state["pages"][f"{search['platform']}:{search['name']}"]
 
 
 def leads_by_domain(repo: MemoryRepository) -> dict[str, dict[str, Any]]:
@@ -477,3 +537,159 @@ def test_invalid_searches_are_reported(providers: Providers) -> None:
     assert len(repo.leads) == 2
     (row,) = repo.runs.values()
     assert row["errors"][0]["message"].startswith("invalid saved search skipped: broken")
+
+
+# --- page cursors --------------------------------------------------------------
+
+GROWING = {
+    "name": "Fast-growing (Apollo)",
+    "platform": "apollo",
+    "signal": "headcount grew 20%+ in the last 6 months",
+    "filters": {"organization_num_employees_ranges[]": ["11,50"]},
+}
+
+
+def test_cursor_walks_the_pages_run_by_run(providers: Providers) -> None:
+    """Each run takes up to 20 new companies (the lookup cap), from where the
+    last run stopped; after the last page it starts over at page 1."""
+    providers.apollo_pages = synthetic_pages(25, 25, 10)
+    cfg = config(GROWING, apollo_enrich_per_run=20)
+
+    # 1: page 1 alone fills the run; its last 5 companies wait, so page 1 again.
+    _, repo = run(cfg)
+    assert providers.search_pages() == [1]
+    assert len(repo.leads) == 20
+    assert cursor(repo, GROWING)["next"] == 1
+
+    # 2: page 1 has only those 5 new ones, so page 2 tops the run up to 20.
+    providers.requests.clear()
+    _, repo = run(cfg, repo=repo)
+    assert providers.search_pages() == [1, 2]
+    assert len(repo.leads) == 40
+    assert providers.enriched()[:6] == [f"company{n}.com" for n in range(21, 27)]
+    assert cursor(repo, GROWING)["next"] == 2  # companies 41-50 wait on page 2
+
+    # 3: page 2's last 10, then the last page (10): everything is stored.
+    providers.requests.clear()
+    _, repo = run(cfg, repo=repo)
+    assert providers.search_pages() == [2, 3]
+    assert len(repo.leads) == 60
+    assert cursor(repo, GROWING)["next"] == 1  # the results ended: start over
+
+    # 4: nothing new on pages 1 and 2 (no lookups); the next run reads page 3.
+    providers.requests.clear()
+    _, repo = run(cfg, repo=repo)
+    assert providers.search_pages() == [1, 2]
+    assert providers.enriched() == []
+    assert cursor(repo, GROWING)["next"] == 3
+
+
+def test_one_page_a_run_with_max_pages_1(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25)
+    cfg = config({**GROWING, "max_pages": 1}, apollo_enrich_per_run=25)
+    _, repo = run(cfg)
+    _, repo = run(cfg, repo=repo)
+    assert providers.search_pages() == [1, 2]
+    assert len(repo.leads) == 50
+
+
+def test_edited_filters_restart_at_page_one(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    repo = MemoryRepository()
+    repo.source_configs = [
+        SourceConfig(
+            source=LeadSource.DATABASE_SEARCH,
+            name="default",
+            state={"pages": {"apollo:Fast-growing (Apollo)": {"next": 3, "filters": "old"}}},
+        )
+    ]
+    run(config(GROWING), repo=repo)
+    assert providers.search_pages()[0] == 1
+
+
+def test_cursor_past_the_end_reads_page_one(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    _, repo = run(config(GROWING, apollo_enrich_per_run=25))
+    _, repo = run(config(GROWING, apollo_enrich_per_run=25), repo=repo)
+    assert cursor(repo, GROWING)["next"] == 3
+    providers.apollo_pages = synthetic_pages(25, 10)  # the results shrank
+    providers.requests.clear()
+    _, repo = run(config(GROWING, apollo_enrich_per_run=25), repo=repo)
+    assert providers.search_pages() == [3, 1, 2]
+    assert cursor(repo, GROWING)["next"] == 1
+
+
+def test_failed_lookup_does_not_hold_the_cursor(providers: Providers) -> None:
+    """A lookup that keeps failing would stop the cursor for good, so it's
+    retried when the cursor next passes its page."""
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    providers.apollo_lookup_errors = {"company30.com"}
+    cfg = config(GROWING, max_new_per_run=50, apollo_enrich_per_run=50)
+    status, repo = run(cfg)
+    assert status is RunStatus.PARTIAL
+    assert len(repo.leads) == 49
+    assert cursor(repo, GROWING)["next"] == 3
+
+
+def test_cap_leftovers_keep_their_page(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    cfg = config(GROWING, max_new_per_run=30, apollo_enrich_per_run=50)
+    _, repo = run(cfg)
+    assert providers.search_pages() == [1, 2]
+    assert len(repo.leads) == 30
+    assert cursor(repo, GROWING)["next"] == 2  # companies 31-50 wait on page 2
+
+
+def test_stopped_provider_keeps_the_cursor(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    cfg = config(GROWING, apollo_enrich_per_run=25)
+    _, repo = run(cfg)
+    assert cursor(repo, GROWING)["next"] == 2
+    providers.apollo_error = (401, {"error": "Invalid access credentials."})
+    status, repo = run(cfg, repo=repo)
+    assert status is RunStatus.FAILED  # Apollo was the only platform
+    assert cursor(repo, GROWING)["next"] == 2
+
+
+def test_dry_run_reads_the_cursor_but_never_saves_it(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    _, real = run(config(GROWING, apollo_enrich_per_run=25))
+    saved = cursor(real, GROWING)
+    assert saved["next"] == 2
+
+    out = io.StringIO()
+    providers.requests.clear()
+    settings = Settings(_env_file=None, **KEYS)
+    status = cli.run_source(
+        "database_search",
+        settings=settings,
+        repo=DryRunRepository(reader=real, out=out),
+        dry_run=True,
+        ai=FakeAI(),
+    )
+    assert status is RunStatus.SUCCESS
+    assert providers.search_pages() == [2]
+    assert cursor(real, GROWING) == saved
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    (state,) = [line for line in lines if line["action"] == "save_state"]
+    assert state["state"]["pages"]["apollo:Fast-growing (Apollo)"]["next"] == 3
+
+
+def test_prospeo_searches_get_cursors(providers: Providers) -> None:
+    _, repo = run(config(FUNDED, HIRING))
+    # One short page each: the results ended, so both start over next time.
+    assert cursor(repo, FUNDED)["next"] == 1
+    assert cursor(repo, HIRING)["next"] == 1
+
+
+def test_failing_state_save_is_recorded(providers: Providers) -> None:
+    class Broken(MemoryRepository):
+        def save_source_state(self, source: str, name: str, state: dict[str, Any]) -> None:
+            raise RuntimeError("database unavailable")
+
+    providers.apollo_pages = synthetic_pages(25)
+    status, repo = run(config(GROWING), repo=Broken())
+    assert status is RunStatus.PARTIAL
+    assert len(repo.leads) == 20
+    (row,) = repo.runs.values()
+    assert any("saving source_configs.state failed" in e["message"] for e in row["errors"])

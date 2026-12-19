@@ -49,13 +49,14 @@ describe("sourceHealth", () => {
 describe("weekly sources", () => {
   it("get a week before they count as missed", () => {
     const health = (startedAt: string) =>
-      sourceHealth([run("database_search", startedAt)], ["database_search"], NOW)[0];
+      sourceHealth([run("google_maps", startedAt)], ["google_maps"], NOW)[0];
     expect(health("2026-10-23T14:00:00Z").missed).toBe(false); // 6 days 22h ago
     expect(health("2026-10-23T14:00:00Z").week.runs).toBe(1);
     expect(health("2026-10-23T09:00:00Z").missed).toBe(true); // 7 days 3h ago
     expect(health("2026-10-23T09:00:00Z").week.runs).toBe(0); // outside the 7-day stats
-    expect(missedAfterLabel("database_search")).toBe("7 days");
+    expect(missedAfterLabel("google_maps")).toBe("7 days");
     expect(missedAfterLabel("job_posting")).toBe("26h");
+    expect(missedAfterLabel("database_search")).toBe("26h"); // daily since 2026-12-18
   });
 });
 
