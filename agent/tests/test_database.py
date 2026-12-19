@@ -23,6 +23,7 @@ from agent.sources.database import (
     DatabaseSearchSource,
     Search,
     apollo_params,
+    auto_pages,
     parse_apollo,
     parse_prospeo,
 )
@@ -633,7 +634,7 @@ def test_failed_lookup_does_not_hold_the_cursor(providers: Providers) -> None:
 
 def test_cap_leftovers_keep_their_page(providers: Providers) -> None:
     providers.apollo_pages = synthetic_pages(25, 25, 25)
-    cfg = config(GROWING, max_new_per_run=30, apollo_enrich_per_run=50)
+    cfg = config(GROWING, apollo_enrich_per_run=30)
     _, repo = run(cfg)
     assert providers.search_pages() == [1, 2]
     assert len(repo.leads) == 30
@@ -693,3 +694,39 @@ def test_failing_state_save_is_recorded(providers: Providers) -> None:
     assert len(repo.leads) == 20
     (row,) = repo.runs.values()
     assert any("saving source_configs.state failed" in e["message"] for e in row["errors"])
+
+
+# --- daily Apollo count (Settings page: "New companies per day") ---------------
+
+
+def test_auto_pages() -> None:
+    assert [auto_pages(n, 25) for n in (1, 20, 25, 26, 50, 100, 1000)] == [2, 2, 2, 3, 3, 5, 10]
+    assert Search.from_config(GROWING).max_pages is None
+
+
+def test_apollo_count_is_its_own_setting(providers: Providers) -> None:
+    """apollo_enrich_per_run alone sets Apollo's daily count; max_new_per_run
+    (Prospeo's cap) doesn't cut it."""
+    providers.apollo_pages = synthetic_pages(25, 25, 25)
+    _, repo = run(config(GROWING, max_new_per_run=25, apollo_enrich_per_run=50))
+    assert providers.search_pages() == [1, 2]
+    assert len(repo.leads) == 50
+
+
+def test_a_higher_count_reads_more_pages(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(25, 25, 25, 25)
+    _, repo = run(config(GROWING, apollo_enrich_per_run=20))
+    assert len(repo.leads) == 20  # page 1; companies 21-25 wait
+
+    providers.requests.clear()
+    _, repo = run(config(GROWING, apollo_enrich_per_run=50), repo=repo)
+    assert providers.search_pages() == [1, 2, 3]  # 5 + 25 + 20
+    assert len(repo.leads) == 70
+    assert cursor(repo, GROWING)["next"] == 3
+
+
+def test_count_is_capped_at_100(providers: Providers) -> None:
+    providers.apollo_pages = synthetic_pages(*[25] * 6)
+    _, repo = run(config(GROWING, apollo_enrich_per_run=500))
+    assert len(repo.leads) == 100
+    assert providers.search_pages() == [1, 2, 3, 4]

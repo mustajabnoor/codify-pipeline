@@ -184,9 +184,10 @@ do-not-contact, already queued or sent, lead rejected, …). Choose **Start now*
 or a start time, and whether to **include risky / unverified addresses**, then
 **Queue N emails** (at most 50 per batch).
 
-- The emails go **one at a time, 15 minutes apart**
-  (`app_settings.queue_gap_minutes`, 5–240, changed in SQL). A new batch starts
-  after the last email already queued.
+- The emails go **one at a time, 15 minutes apart** by default
+  (`app_settings.queue_gap_minutes`, 5–240, set on the Settings page's **Send
+  queue** card). A new gap applies to batches queued after the change. A new
+  batch starts after the last email already queued.
 - Each goes through the sender chosen on Settings, exactly like the Send
   button. Right before it goes it is checked again: still approved, the lead
   not moved on (rejected, replied, meeting, …), a sendable address, not on

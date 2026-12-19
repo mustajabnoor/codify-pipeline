@@ -518,6 +518,32 @@ def test_providers_are_used_in_order_when_they_have_keys(monkeypatch: pytest.Mon
     assert enricher.lookups_left == {"apollo": 20, "prospeo": 20, "hunter": 10}
 
 
+def test_apollo_contact_lookups_come_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Settings page's "Contact lookups per run" (app_settings) caps Apollo;
+    0 leaves Apollo out and the other providers still run."""
+    for name, key in (("HUNTER", HUNTER_KEY), ("APOLLO", APOLLO_KEY)):
+        monkeypatch.setenv(f"{name}_API_KEY", key)
+    repo = MemoryRepository()
+    repo.apollo_contacts = 35
+    with RunRecorder(repo, "job_posting") as run:
+        enricher = cli.build_enricher(
+            Settings(_env_file=None), repo, run, dry_run=False, enrich=False
+        )
+        assert enricher is not None and enricher.lookups_left["apollo"] == 35
+
+        repo.apollo_contacts = 0
+        enricher = cli.build_enricher(
+            Settings(_env_file=None), repo, run, dry_run=False, enrich=False
+        )
+        assert enricher is not None and [f.name for f in enricher.finders] == ["hunter"]
+
+        monkeypatch.delenv("HUNTER_API_KEY")
+        assert (
+            cli.build_enricher(Settings(_env_file=None), repo, run, dry_run=False, enrich=False)
+            is None
+        )
+
+
 def run_pipeline(ai: FakeAI, enrich: Enricher, repo: MemoryRepository) -> None:
     with RunRecorder(repo, "job_posting") as run:
         process_candidate(make_candidate(), repo, run, Assessor(ai, run.add_tokens, enrich))

@@ -19,8 +19,8 @@ AI extract step is skipped; scoring, contact search and drafting run as usual.
 Page cursors (source_configs.state["pages"], one per saved search): a run
 continues each search where the last one stopped instead of re-reading page 1.
 It reads the cursor's page, then the next ones (up to max_pages) only while it
-has found fewer new companies than it can take (max_new_per_run; for Apollo
-also apollo_enrich_per_run; a platform's searches share it in config order).
+has found fewer new companies than it can take (Prospeo: max_new_per_run;
+Apollo: apollo_enrich_per_run; a platform's searches share it in config order).
 New companies it leaves for the next run (a cap, a stopped provider) keep the
 cursor on their page. After the last page the cursor goes back to page 1, so
 companies that failed (a lookup, the AI step) are tried again then; editing a
@@ -36,13 +36,17 @@ Config (source_configs.config):
                                  signal (what a match says, e.g. "raised a
                                  round in the last 30 days"), filters (the
                                  provider's own), max_pages per run
-                                 (default 2: the second only when the
-                                 first gave too few new companies),
+                                 (default: enough for the run's new
+                                 companies plus one, e.g. 2 for 20, 3 for
+                                 50; a page is read only while the run
+                                 still has room),
                                  enabled (default true; false skips it),
                                  note (free text, e.g. why it's off)
-  max_new_per_run         int    new companies per platform and run (default 25)
-  apollo_enrich_per_run   int    Apollo Organization Enrichment calls per run
-                                 (default 20)
+  max_new_per_run         int    Prospeo: new companies per run (default 25)
+  apollo_enrich_per_run   int    Apollo: new companies per run, each with one
+                                 Organization Enrichment lookup (default 20,
+                                 0-100; set on the dashboard's Settings page
+                                 as "New companies per day")
   exclude_industries      [str]  companies whose industry contains one of these
                                  (case-insensitive) are dropped before any AI
                                  call (default: staffing, recruiting)
@@ -79,10 +83,11 @@ KEYS = {
 }
 APOLLO_PAGE_SIZE = 25
 PROSPEO_PAGE_SIZE = 25  # fixed by Prospeo
-DEFAULT_MAX_PAGES = 2
 MAX_PAGES = 10
 DEFAULT_MAX_NEW = 25
 DEFAULT_APOLLO_ENRICH = 20
+# The Settings page's range for apollo_enrich_per_run (new companies a day).
+APOLLO_ENRICH_LIMIT = 100
 SIGNAL_TYPE = "database_match"
 # source_configs.state key holding each saved search's page cursor.
 STATE_PAGES = "pages"
@@ -229,7 +234,7 @@ class Search:
     platform: str
     signal: str
     filters: dict[str, Any]
-    max_pages: int = DEFAULT_MAX_PAGES
+    max_pages: int | None = None  # None: as many as the run's room needs (auto_pages)
     enabled: bool = True
 
     @classmethod
@@ -250,7 +255,7 @@ class Search:
         if not isinstance(enabled, bool):
             raise ValueError(f"{name}: enabled must be true or false")
         try:
-            max_pages = int(raw.get("max_pages") or DEFAULT_MAX_PAGES)
+            max_pages = int(raw["max_pages"]) if raw.get("max_pages") else None
         except (TypeError, ValueError):
             raise ValueError(f"{name}: max_pages must be a number") from None
         return cls(
@@ -258,7 +263,7 @@ class Search:
             platform=platform,
             signal=str(raw.get("signal") or name).strip(),
             filters=filters,
-            max_pages=min(max(max_pages, 1), MAX_PAGES),
+            max_pages=None if max_pages is None else min(max(max_pages, 1), MAX_PAGES),
             enabled=enabled,
         )
 
@@ -309,6 +314,12 @@ class SearchRead:
 
 # One page of a search: (the provider's answer, its companies, raw row count).
 Page = tuple[dict[str, Any], list[Company | None], int]
+
+
+def auto_pages(room: int, page_size: int) -> int:
+    """Pages a search may read when it sets no max_pages: enough for `room`
+    new companies plus one to top up a page of known ones (20 -> 2, 50 -> 3)."""
+    return min(MAX_PAGES, -(-room // page_size) + 1)
 
 
 def _cursor_key(search: Search) -> str:
@@ -564,6 +575,7 @@ class DatabaseSearchSource(Source):
         enrich_budget = _int(config.get("apollo_enrich_per_run"))
         if enrich_budget is None:
             enrich_budget = DEFAULT_APOLLO_ENRICH
+        enrich_budget = min(max(enrich_budget, 0), APOLLO_ENRICH_LIMIT)
         today = datetime.now(UTC).date()
         excluded = config.get("exclude_industries")
         if excluded is None:
@@ -590,7 +602,7 @@ class DatabaseSearchSource(Source):
                 yield from self._prospeo(ProspeoAPI(key, self.transport), mine, max_new)
             else:
                 api = ApolloAPI(key, self.transport)
-                yield from self._apollo(api, mine, max_new, enrich_budget, today)
+                yield from self._apollo(api, mine, enrich_budget, today)
 
     # --- Prospeo -----------------------------------------------------------------
 
@@ -631,15 +643,15 @@ class DatabaseSearchSource(Source):
         self,
         api: ApolloAPI,
         searches: list[Search],
-        max_new: int,
         enrich_budget: int,
         today: date,
     ) -> Iterator[LeadCandidate]:
         companies: dict[str, Company] = {}
         new_domains: set[str] = set()
         reads: list[SearchRead] = []
-        # New companies this run can take: each needs a lookup.
-        room = min(max_new, enrich_budget)
+        # New companies this run can take (apollo_enrich_per_run, set on the
+        # Settings page): each needs a lookup.
+        room = enrich_budget
         stopped = False
         for search in searches:
             read = SearchRead(search, self._start_page(search))
@@ -654,7 +666,6 @@ class DatabaseSearchSource(Source):
             except ProviderError as exc:
                 self._search_failed(search, exc)
 
-        new = 0
         # New companies not handled in this run: their pages are read again next run.
         left: set[str] = set()
         for company in companies.values():
@@ -663,7 +674,7 @@ class DatabaseSearchSource(Source):
             if self.is_known_company(company.domain):
                 yield from self._to_candidates(company)  # a new signal; no lookup credit
                 continue
-            if new >= max_new or stopped:
+            if stopped:
                 left.add(company.domain)
                 continue
             if enrich_budget <= 0:
@@ -689,7 +700,6 @@ class DatabaseSearchSource(Source):
             full = parse_apollo(data.get("organization"), enriched=True)
             if full is not None:
                 full.searches = company.searches
-            new += 1
             yield from self._to_candidates(full or company)
         self._save_cursors(reads, left)
 
@@ -747,7 +757,9 @@ class DatabaseSearchSource(Source):
             if not _more_pages(data, page, rows, page_size):
                 read.ended = True
                 return
-            if len(read.pages) >= search.max_pages or len(new_domains) >= room:
+            if len(read.pages) >= (search.max_pages or auto_pages(room, page_size)):
+                return
+            if len(new_domains) >= room:
                 return
             page += 1
 
