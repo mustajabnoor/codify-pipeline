@@ -16,6 +16,17 @@ AI extract step is skipped; scoring, contact search and drafting run as usual.
   are then looked up with Organization Enrichment (1 credit each), up to
   `apollo_enrich_per_run`; known companies get their new signal without it.
 
+Page cursors (source_configs.state["pages"], one per saved search): a run
+continues each search where the last one stopped instead of re-reading page 1.
+It reads the cursor's page, then the next ones (up to max_pages) only while it
+has found fewer new companies than it can take (max_new_per_run; for Apollo
+also apollo_enrich_per_run; a platform's searches share it in config order).
+New companies it leaves for the next run (a cap, a stopped provider) keep the
+cursor on their page. After the last page the cursor goes back to page 1, so
+companies that failed (a lookup, the AI step) are tried again then; editing a
+search's filters restarts it at page 1 too. Dry runs read cursors but never
+save them.
+
 Platforms (source_platforms; switched on/off in the dashboard): apollo,
 prospeo. A platform switched on without its key (APOLLO_API_KEY,
 PROSPEO_API_KEY) fails alone; the other still runs.
@@ -24,7 +35,9 @@ Config (source_configs.config):
   searches                [obj]  each: name, platform (apollo / prospeo),
                                  signal (what a match says, e.g. "raised a
                                  round in the last 30 days"), filters (the
-                                 provider's own), max_pages (default 1),
+                                 provider's own), max_pages per run
+                                 (default 2: the second only when the
+                                 first gave too few new companies),
                                  enabled (default true; false skips it),
                                  note (free text, e.g. why it's off)
   max_new_per_run         int    new companies per platform and run (default 25)
@@ -39,11 +52,14 @@ Apollo filters are query parameters (`"organization_num_employees_ranges[]":
 are its `filters` object.
 """
 
+import hashlib
+import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from typing import Any, ClassVar
 
 from pydantic import ValidationError
@@ -63,11 +79,13 @@ KEYS = {
 }
 APOLLO_PAGE_SIZE = 25
 PROSPEO_PAGE_SIZE = 25  # fixed by Prospeo
-DEFAULT_MAX_PAGES = 1
+DEFAULT_MAX_PAGES = 2
 MAX_PAGES = 10
 DEFAULT_MAX_NEW = 25
 DEFAULT_APOLLO_ENRICH = 20
 SIGNAL_TYPE = "database_match"
+# source_configs.state key holding each saved search's page cursor.
+STATE_PAGES = "pages"
 # No AI extract: the provider's data fills the company fields.
 EXTRACT_MARK = "provider_data"
 DESCRIPTION_LIMIT = 1500
@@ -277,6 +295,30 @@ class Company:
         company gets one database-search signal, from whichever platform
         found it first; the provider's id is in the signal metadata."""
         return f"https://{self.domain}"
+
+
+@dataclass
+class SearchRead:
+    """The pages one run read of one saved search, for its cursor."""
+
+    search: Search
+    start: int
+    pages: dict[int, list[str]] = field(default_factory=dict)  # page -> its domains
+    ended: bool = False  # the last page read was the end of the results
+
+
+# One page of a search: (the provider's answer, its companies, raw row count).
+Page = tuple[dict[str, Any], list[Company | None], int]
+
+
+def _cursor_key(search: Search) -> str:
+    return f"{search.platform}:{search.name}"
+
+
+def _filters_hash(filters: dict[str, Any]) -> str:
+    """Changes when a search's filters are edited, which restarts its cursor."""
+    text = json.dumps(filters, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def _str(value: Any) -> str | None:
@@ -556,16 +598,14 @@ class DatabaseSearchSource(Source):
         self, api: ProspeoAPI, searches: list[Search], max_new: int
     ) -> Iterator[LeadCandidate]:
         companies: dict[str, Company] = {}
+        new_domains: set[str] = set()
+        reads: list[SearchRead] = []
         for search in searches:
+            read = SearchRead(search, self._start_page(search))
+            reads.append(read)
+            fetch = partial(self._prospeo_page, api, search)
             try:
-                for page in range(1, search.max_pages + 1):
-                    data = api.post("/search-company", {"page": page, "filters": search.filters})
-                    self.fetched(PROSPEO)
-                    rows = [r.get("company") for r in (data or {}).get("results") or []
-                            if isinstance(r, dict)]  # fmt: skip
-                    self._merge(companies, [parse_prospeo(r) for r in rows], search)
-                    if not _more_pages(data, page, len(rows), PROSPEO_PAGE_SIZE):
-                        break
+                self._read_search(read, fetch, PROSPEO_PAGE_SIZE, companies, new_domains, max_new)
             except ProviderStopped as exc:
                 if exc.code == "PLAN_REQUIRED":
                     # A filter this plan lacks: only this search is affected.
@@ -575,7 +615,15 @@ class DatabaseSearchSource(Source):
                 break
             except ProviderError as exc:
                 self._search_failed(search, exc)
-        yield from self._candidates(PROSPEO, companies.values(), max_new)
+        left: set[str] = set()
+        yield from self._candidates(PROSPEO, companies.values(), max_new, left)
+        self._save_cursors(reads, left)
+
+    def _prospeo_page(self, api: ProspeoAPI, search: Search, page: int) -> Page:
+        data = api.post("/search-company", {"page": page, "filters": search.filters}) or {}
+        self.fetched(PROSPEO)
+        rows = [r.get("company") for r in data.get("results") or [] if isinstance(r, dict)]
+        return data, [parse_prospeo(r) for r in rows], len(rows)
 
     # --- Apollo ------------------------------------------------------------------
 
@@ -588,21 +636,17 @@ class DatabaseSearchSource(Source):
         today: date,
     ) -> Iterator[LeadCandidate]:
         companies: dict[str, Company] = {}
+        new_domains: set[str] = set()
+        reads: list[SearchRead] = []
+        # New companies this run can take: each needs a lookup.
+        room = min(max_new, enrich_budget)
         stopped = False
         for search in searches:
+            read = SearchRead(search, self._start_page(search))
+            reads.append(read)
+            fetch = partial(self._apollo_page, api, search, today)
             try:
-                for page in range(1, search.max_pages + 1):
-                    params = [
-                        *apollo_params(search.filters, today),
-                        ("page", str(page)),
-                        ("per_page", str(APOLLO_PAGE_SIZE)),
-                    ]
-                    data = api.post("/mixed_companies/search", params) or {}
-                    self.fetched(APOLLO)
-                    rows = [r for r in data.get("organizations") or [] if isinstance(r, dict)]
-                    self._merge(companies, [parse_apollo(r, enriched=False) for r in rows], search)
-                    if not _more_pages(data, page, len(rows), APOLLO_PAGE_SIZE):
-                        break
+                self._read_search(read, fetch, APOLLO_PAGE_SIZE, companies, new_domains, room)
             except ProviderStopped as exc:
                 self._stopped(APOLLO, exc)
                 stopped = True
@@ -611,6 +655,8 @@ class DatabaseSearchSource(Source):
                 self._search_failed(search, exc)
 
         new = 0
+        # New companies not handled in this run: their pages are read again next run.
+        left: set[str] = set()
         for company in companies.values():
             if self._known_signal(company):
                 continue
@@ -618,10 +664,12 @@ class DatabaseSearchSource(Source):
                 yield from self._to_candidates(company)  # a new signal; no lookup credit
                 continue
             if new >= max_new or stopped:
+                left.add(company.domain)
                 continue
             if enrich_budget <= 0:
                 self.log.info("apollo_enrich_per_run reached; the rest wait for the next run")
                 stopped = True
+                left.add(company.domain)
                 continue
             enrich_budget -= 1
             try:
@@ -629,17 +677,111 @@ class DatabaseSearchSource(Source):
             except ProviderStopped as exc:
                 self._stopped(APOLLO, exc)
                 stopped = True
+                left.add(company.domain)
                 continue
             except ProviderError as exc:
+                # Not held for the next run (one that always fails would stop
+                # the cursor): looked up again when the cursor passes its page.
                 self.report_error(
                     f"Apollo company lookup failed: {exc}", domain=company.domain, platform=APOLLO
                 )
-                continue  # tried again next run
+                continue
             full = parse_apollo(data.get("organization"), enriched=True)
             if full is not None:
                 full.searches = company.searches
             new += 1
             yield from self._to_candidates(full or company)
+        self._save_cursors(reads, left)
+
+    def _apollo_page(self, api: ApolloAPI, search: Search, today: date, page: int) -> Page:
+        params = [
+            *apollo_params(search.filters, today),
+            ("page", str(page)),
+            ("per_page", str(APOLLO_PAGE_SIZE)),
+        ]
+        data = api.post("/mixed_companies/search", params) or {}
+        self.fetched(APOLLO)
+        rows = [r for r in data.get("organizations") or [] if isinstance(r, dict)]
+        return data, [parse_apollo(r, enriched=False) for r in rows], len(rows)
+
+    # --- page cursors ------------------------------------------------------------
+
+    def _start_page(self, search: Search) -> int:
+        """Where this run reads `search` from: its saved cursor, or page 1 when
+        there is none or the search's filters changed since it was saved."""
+        cursors = self.state.get(STATE_PAGES)
+        saved = cursors.get(_cursor_key(search)) if isinstance(cursors, dict) else None
+        if not isinstance(saved, dict) or saved.get("filters") != _filters_hash(search.filters):
+            return 1
+        page = _int(saved.get("next"))
+        return page if page is not None and page >= 1 else 1
+
+    def _read_search(
+        self,
+        read: SearchRead,
+        fetch: Callable[[int], Page],
+        page_size: int,
+        companies: dict[str, Company],
+        new_domains: set[str],
+        room: int,
+    ) -> None:
+        """Read `read.search` from its cursor into `companies`: the first page,
+        then the next ones (up to max_pages) while fewer than `room` new
+        companies (not stored, not on do-not-contact) were found on this
+        platform in this run. Raises what `fetch` raises; the pages read so far
+        stay in `read`."""
+        search = read.search
+        page = read.start
+        while True:
+            data, found, rows = fetch(page)
+            if rows == 0 and page > 1 and not read.pages:
+                # Fewer results than when the cursor was saved: start over.
+                self.log.info("%s: page %d is past the end; reading from page 1", search.name, page)
+                page = read.start = 1
+                continue
+            self._merge(companies, found, search)
+            read.pages[page] = [c.domain for c in found if c is not None]
+            new_domains.update(
+                c.domain for c in found if c and c.domain not in new_domains and self._is_new(c)
+            )
+            if not _more_pages(data, page, rows, page_size):
+                read.ended = True
+                return
+            if len(read.pages) >= search.max_pages or len(new_domains) >= room:
+                return
+            page += 1
+
+    def _is_new(self, company: Company) -> bool:
+        return not self._known_signal(company) and not self.is_known_company(company.domain)
+
+    def _save_cursors(self, reads: list[SearchRead], left: set[str]) -> None:
+        """Where each search read in this run starts next time: the first page
+        with a company left for the next run; else the page after the last one
+        read, or page 1 once the results ended. A search with nothing read
+        (failed, or its provider stopped) keeps its cursor."""
+        if not any(read.pages for read in reads):
+            return
+        saved = self.state.get(STATE_PAGES)
+        cursors = dict(saved) if isinstance(saved, dict) else {}
+        for read in reads:
+            if not read.pages:
+                continue
+            unfinished = [p for p in sorted(read.pages) if any(d in left for d in read.pages[p])]
+            if unfinished:
+                next_page = unfinished[0]
+            elif read.ended:
+                next_page = 1
+            else:
+                next_page = max(read.pages) + 1
+            cursors[_cursor_key(read.search)] = {
+                "next": next_page,
+                "filters": _filters_hash(read.search.filters),
+            }
+            self.log.info(
+                "%s: read page(s) %s; next run starts at page %d",
+                read.search.name, ", ".join(map(str, sorted(read.pages))), next_page,
+            )  # fmt: skip
+        self.state = {**self.state, STATE_PAGES: cursors}
 
     # --- shared ------------------------------------------------------------------
 
@@ -657,16 +799,20 @@ class DatabaseSearchSource(Source):
         return self.is_known_url(company.source_url)
 
     def _candidates(
-        self, platform: str, companies: Iterable[Company], max_new: int
+        self, platform: str, companies: Iterable[Company], max_new: int, left: set[str]
     ) -> Iterator[LeadCandidate]:
+        """Candidates up to max_new new companies; the new ones past that go to
+        `left` (read again next run)."""
         new = 0
         for company in companies:
             if self._known_signal(company):
                 continue
             if not self.is_known_company(company.domain):
                 if new >= max_new:
-                    self.log.info("%s: max_new_per_run reached; the rest wait", platform)
-                    return
+                    if not left:
+                        self.log.info("%s: max_new_per_run reached; the rest wait", platform)
+                    left.add(company.domain)
+                    continue
                 new += 1
             yield from self._to_candidates(company)
 

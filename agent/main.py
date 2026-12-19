@@ -5,9 +5,11 @@ Exit codes: 0 success (or partial: some items failed, see agent_runs.errors),
 """
 
 import argparse
+import copy
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -155,7 +157,9 @@ def run_source(
         if ai_switched_off and source_cls.needs_ai:
             log.info("source %s needs Claude AI to read its items; paused while AI is off", name)
             return RunStatus.SUCCESS
-        config_dicts = [c.config for c in configs if c.enabled] or [source_cls.default_config]
+        run_configs = [RunConfig(c.config, c.name, c.state) for c in configs if c.enabled] or [
+            RunConfig(source_cls.default_config)
+        ]
         with run:
             run.track_platforms(source_cls.platforms if platforms is None else platforms)
             if enricher is None and not no_ai and not ai_switched_off:
@@ -163,7 +167,7 @@ def run_source(
             _collect(
                 name,
                 source_cls,
-                config_dicts,
+                run_configs,
                 settings,
                 repo,
                 run,
@@ -199,10 +203,20 @@ def enabled_platforms(source_cls: type[Source], repo: Repository) -> list[str] |
     return [key for key in source_cls.platforms if switches.get(key, True)]
 
 
+@dataclass(frozen=True)
+class RunConfig:
+    """One enabled source_configs row, or the source's default_config (no row:
+    `row` is None, and its state is never saved)."""
+
+    config: dict[str, Any]
+    row: str | None = None
+    state: dict[str, Any] = field(default_factory=dict)
+
+
 def _collect(
     name: str,
     source_cls: type[Source],
-    config_dicts: list[dict[str, Any]],
+    run_configs: list[RunConfig],
     settings: Settings,
     repo: Repository,
     run: RunRecorder,
@@ -217,7 +231,7 @@ def _collect(
     # Inside the recorder so a missing key is logged as a failed run.
     settings.require(*source_cls.required_settings, scope=name)
     if source_cls is GoogleMapsSource:
-        _collect_places(settings, repo, run, config_dicts, platforms)
+        _collect_places(settings, repo, run, [c.config for c in run_configs], platforms)
         return
     assess = build_assessor(
         settings,
@@ -245,8 +259,9 @@ def _collect(
         enabled_platforms=platforms,
         on_fetched=run.platform_fetched,
     )
-    for config in config_dicts:
-        for candidate in source.collect(config):
+    for run_config in run_configs:
+        source.state = copy.deepcopy(run_config.state)
+        for candidate in source.collect(run_config.config):
             run.stats.items_seen += 1
             platform = candidate.signal.platform
             try:
@@ -263,6 +278,13 @@ def _collect(
                 )
             else:
                 run.count_item(platform, new_lead=action is Action.CREATE_LEAD)
+        # Only once every candidate was handled: a run that stops early
+        # starts again from the same place.
+        if run_config.row is not None and source.state != run_config.state:
+            try:
+                repo.save_source_state(name, run_config.row, source.state)
+            except Exception as exc:  # the next run repeats this one's reads
+                run.record_error(f"saving source_configs.state failed: {type(exc).__name__}: {exc}")
     if assess is not None:
         score_backlog(name, repo, run, assess)
 

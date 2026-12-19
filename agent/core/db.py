@@ -6,6 +6,7 @@
                        prints what it would insert as JSON lines on stdout.
 """
 
+import copy
 import json
 import logging
 import sys
@@ -102,6 +103,10 @@ class Repository(DedupeLookup, Protocol):
     def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
         """Add new Google Maps place IDs to the places worklist; known ones get
         last_seen_at. Returns (new, known)."""
+        ...
+
+    def save_source_state(self, source: str, name: str, state: dict[str, Any]) -> None:
+        """Replace source_configs.state of the row (source, name)."""
         ...
 
     def start_run(self, source: str) -> UUID | None: ...
@@ -278,6 +283,11 @@ class MemoryRepository:
 
     def get_source_configs(self, source: str) -> list[SourceConfig]:
         return [c for c in self.source_configs if c.source.value == source]
+
+    def save_source_state(self, source: str, name: str, state: dict[str, Any]) -> None:
+        for config in self.source_configs:
+            if config.source.value == source and config.name == name:
+                config.state = copy.deepcopy(state)
 
     def get_platform_switches(self, source: str) -> dict[str, bool] | None:
         own = {p.key: p.enabled for p in self.platforms if p.source == source}
@@ -465,6 +475,9 @@ class DryRunRepository(MemoryRepository):
     def get_source_configs(self, source: str) -> list[SourceConfig]:
         return self._reader.get_source_configs(source) if self._reader else []
 
+    def save_source_state(self, source: str, name: str, state: dict[str, Any]) -> None:
+        self._emit({"action": "save_state", "source": source, "name": name, "state": state})
+
     def get_platform_switches(self, source: str) -> dict[str, bool] | None:
         return self._reader.get_platform_switches(source) if self._reader else None
 
@@ -603,12 +616,17 @@ class SupabaseRepository:
             return []
         rows = (
             self._db.table("source_configs")
-            .select("source, name, config, enabled")
+            .select("source, name, config, enabled, state")
             .eq("source", source)
             .execute()
             .data
         )
         return [SourceConfig.model_validate(row) for row in rows]
+
+    def save_source_state(self, source: str, name: str, state: dict[str, Any]) -> None:
+        self._db.table("source_configs").update({"state": state}).eq("source", source).eq(
+            "name", name
+        ).execute()
 
     def _platforms(self, source: str | None = None) -> list[PlatformRow]:
         query = self._db.table("source_platforms").select("key, source, enabled, needs_ai")
