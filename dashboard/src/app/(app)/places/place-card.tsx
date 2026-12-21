@@ -17,7 +17,10 @@ import {
   type PlaceStatus as Status,
 } from "@/lib/whatsapp";
 
+import type { PlaceView } from "@/lib/place-view";
+
 import {
+  loadPlaceDetails,
   markFollowedUp,
   markMessaged,
   type PlaceResult,
@@ -25,27 +28,6 @@ import {
   setPlaceStatus,
   undoMessaged,
 } from "./actions";
-
-/** wa.me links with the message typed in, per language; built per page view, never stored. */
-export type WhatsAppLinks = {
-  language: Language;
-  links: Record<Language, { first: string | null; followUp: string | null }>;
-};
-
-/** Google's details for one place, fetched for this page view only. */
-export type LiveDetails =
-  | {
-      ok: true;
-      name: string | null;
-      address: string | null;
-      type: string | null;
-      phone: string | null;
-      mapsUrl: string | null;
-      website: string | null;
-      closed: boolean;
-      tel: string | null;
-    }
-  | { ok: false; error: string };
 
 export type PlaceRow = {
   placeId: string;
@@ -59,8 +41,6 @@ export type PlaceRow = {
   messagedBy: string | null;
   followedUpAt: string | null;
   followUpDue: boolean;
-  details: LiveDetails;
-  whatsapp: WhatsAppLinks | null;
 };
 
 export function PlaceCard({ place }: { place: PlaceRow }) {
@@ -74,13 +54,31 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
   const [notes, setNotes] = useState(place.notes ?? "");
   const [result, setResult] = useState<PlaceResult | null>(null);
   const [pending, startTransition] = useTransition();
-  const [language, setLanguage] = useState<Language>(place.whatsapp?.language ?? "en");
-  const d = place.details;
+  // Google's details: loaded when the card is opened (one of the month's free
+  // lookups), kept only in this browser tab, never stored.
+  const [view, setView] = useState<PlaceView | null>(null);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [loading, startLoading] = useTransition();
+  const [language, setLanguage] = useState<Language>("en");
+  const d = view?.details;
+  const whatsapp = view?.whatsapp ?? null;
   const other = LANGUAGES.find((l) => l !== language) ?? "en";
-  const links = place.whatsapp?.links[language];
+  const links = whatsapp?.links[language];
   const canMessage = !NO_MESSAGE_STATUSES.includes(place.status);
   const firstLink = canMessage && place.status !== "messaged" ? links?.first : null;
   const followUpLink = place.followUpDue ? links?.followUp : null;
+
+  const showDetails = () =>
+    startLoading(async () => {
+      const loaded = await loadPlaceDetails(place.placeId);
+      if (loaded.ok) {
+        setView({ details: loaded.details, whatsapp: loaded.whatsapp });
+        if (loaded.whatsapp) setLanguage(loaded.whatsapp.language);
+        setDetailsError(null);
+      } else {
+        setDetailsError(loaded.error);
+      }
+    });
 
   const save = (work: () => Promise<PlaceResult>) =>
     startTransition(async () => {
@@ -92,7 +90,7 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
     <li className="space-y-3 rounded-lg border p-3 text-sm">
       {/* Google Maps content: shown live, never stored (Google Maps Platform Terms). */}
       <div className="space-y-1">
-        {d.ok ? (
+        {d ? (
           <>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-base font-medium">{d.name ?? "Unnamed business"}</p>
@@ -122,12 +120,23 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
             {d.closed && <p className="text-destructive">Google Maps no longer lists it as open.</p>}
           </>
         ) : (
-          <p className="text-muted-foreground">Details unavailable: {d.error}</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="text-base font-medium">
+              {place.category} in {place.city}
+            </p>
+            <Button size="sm" variant="outline" disabled={loading} onClick={showDetails}>
+              {loading ? "Loading…" : "Show details"}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              Name, phone and WhatsApp from Google (1 of this month&apos;s free lookups)
+            </span>
+            {detailsError && <p className="w-full text-destructive">{detailsError}</p>}
+          </div>
         )}
       </div>
 
       {/* WhatsApp: opens with the message typed in; the team member presses Send. */}
-      {place.whatsapp && (firstLink || followUpLink || place.messagedAt) && (
+      {((whatsapp && (firstLink || followUpLink)) || place.messagedAt) && (
         <div className="flex flex-wrap items-center gap-2 border-t pt-2">
           {firstLink && (
             <Button size="sm" asChild>
@@ -153,7 +162,7 @@ export function PlaceCard({ place }: { place: PlaceRow }) {
               </a>
             </Button>
           )}
-          {(firstLink || followUpLink) && place.whatsapp.links[other].first && (
+          {(firstLink || followUpLink) && whatsapp?.links[other].first && (
             <button type="button" className="text-xs underline" onClick={() => setLanguage(other)}>
               {LANGUAGE_LABELS[other]}
             </button>

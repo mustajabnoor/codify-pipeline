@@ -48,14 +48,14 @@ isOneToOne: false
                   ]
                 },"app_settings": {
                   Row: {
-                    "ai_enabled": boolean,"apollo_contact_lookups_per_run": number,"apollo_email_account": string | null,"apollo_email_account_id": string | null,"apollo_sequence_id": string | null,"apollo_sequence_name": string | null,"created_at": string,"email_sender": string,"id": boolean,"queue_gap_minutes": number,"updated_at": string,"updated_by": string | null
+                    "ai_enabled": boolean,"apollo_contact_lookups_per_run": number,"apollo_email_account": string | null,"apollo_email_account_id": string | null,"apollo_sequence_id": string | null,"apollo_sequence_name": string | null,"created_at": string,"email_sender": string,"google_place_details_monthly_limit": number,"google_text_search_monthly_limit": number,"id": boolean,"queue_gap_minutes": number,"updated_at": string,"updated_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "ai_enabled"?: boolean,"apollo_contact_lookups_per_run"?: number,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "ai_enabled"?: boolean,"apollo_contact_lookups_per_run"?: number,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"google_place_details_monthly_limit"?: number,"google_text_search_monthly_limit"?: number,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Update: {
-                    "ai_enabled"?: boolean,"apollo_contact_lookups_per_run"?: number,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
+                    "ai_enabled"?: boolean,"apollo_contact_lookups_per_run"?: number,"apollo_email_account"?: string | null,"apollo_email_account_id"?: string | null,"apollo_sequence_id"?: string | null,"apollo_sequence_name"?: string | null,"created_at"?: string,"email_sender"?: string,"google_place_details_monthly_limit"?: number,"google_text_search_monthly_limit"?: number,"id"?: boolean,"queue_gap_minutes"?: number,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     
@@ -96,6 +96,20 @@ isOneToOne: false
                   }
                   Update: {
                     "added_by"?: string | null,"created_at"?: string,"domain"?: string | null,"email"?: string | null,"id"?: string,"reason"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"google_usage": {
+                  Row: {
+                    "month": string,"sku": string,"updated_at": string,"used": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "month": string,"sku": string,"updated_at"?: string,"used"?: number
+                  }
+                  Update: {
+                    "month"?: string,"sku"?: string,"updated_at"?: string,"used"?: number
                   }
                   Relationships: [
                     
@@ -290,7 +304,13 @@ isOneToOne: false
                 }
           }
           Functions: {
-            "is_team_member":
+            "google_quota_left":
+{ Args: { "sku": string }; Returns: number
+                           },
+"google_quota_month":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
+"is_team_member":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "send_queue_claim":
@@ -301,6 +321,9 @@ isOneToOne: false
                            },
 "send_queue_finish":
 { Args: { "activity_type": string,"ids": Json,"note": string,"outreach_id": string,"secret": string,"sent_from": string }; Returns: undefined
+                           },
+"use_google_quota":
+{ Args: { "sku": string,"wanted": number }; Returns: number
                            }
           }
           Enums: {

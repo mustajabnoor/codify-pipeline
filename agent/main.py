@@ -28,6 +28,7 @@ from agent.enrich.enricher import MAX_LOOKUPS_PER_RUN, PROVIDER_ORDER, Enricher
 from agent.enrich.providers import Apollo, ContactFinder, Hunter, MillionVerifier, Prospeo
 from agent.sources.base import Source
 from agent.sources.google_maps import PLATFORM as GOOGLE_MAPS
+from agent.sources.google_maps import QUOTA_SKU as GOOGLE_QUOTA_SKU
 from agent.sources.google_maps import GoogleMapsSource
 from agent.sources.registry import SOURCES, get_source
 from agent.summary import build_summary, summary_payload
@@ -244,7 +245,7 @@ def _collect(
     # Inside the recorder so a missing key is logged as a failed run.
     settings.require(*source_cls.required_settings, scope=name)
     if source_cls is GoogleMapsSource:
-        _collect_places(settings, repo, run, [c.config for c in run_configs], platforms)
+        _collect_places(name, settings, repo, run, run_configs, platforms)
         return
     assess = build_assessor(
         settings,
@@ -293,32 +294,48 @@ def _collect(
                 run.count_item(platform, new_lead=action is Action.CREATE_LEAD)
         # Only once every candidate was handled: a run that stops early
         # starts again from the same place.
-        if run_config.row is not None and source.state != run_config.state:
-            try:
-                repo.save_source_state(name, run_config.row, source.state)
-            except Exception as exc:  # the next run repeats this one's reads
-                run.record_error(f"saving source_configs.state failed: {type(exc).__name__}: {exc}")
+        _save_state(name, repo, run, run_config, source)
     if assess is not None:
         score_backlog(name, repo, run, assess)
 
 
+def _save_state(
+    name: str, repo: Repository, run: RunRecorder, run_config: RunConfig, source: Source
+) -> None:
+    """Save what the source keeps between runs (source_configs.state), if it changed."""
+    if run_config.row is None or source.state == run_config.state:
+        return
+    try:
+        repo.save_source_state(name, run_config.row, source.state)
+    except Exception as exc:  # the next run repeats this one's reads
+        run.record_error(f"saving source_configs.state failed: {type(exc).__name__}: {exc}")
+
+
 def _collect_places(
+    name: str,
     settings: Settings,
     repo: Repository,
     run: RunRecorder,
-    config_dicts: list[dict[str, Any]],
+    run_configs: list[RunConfig],
     platforms: list[str] | None,
 ) -> None:
     """Google Maps fills the places worklist (place IDs only), not leads:
-    no AI, no contact search."""
+    no AI, no contact search. Every search comes out of this month's free
+    Google budget."""
     source = GoogleMapsSource(
         settings,
         report_error=run.record_error,
         enabled_platforms=platforms,
         on_fetched=run.platform_fetched,
     )
-    for config in config_dicts:
-        _searches, new, known = source.collect_places(config, repo.save_places)
+    for run_config in run_configs:
+        source.state = copy.deepcopy(run_config.state)
+        _searches, new, known = source.collect_places(
+            run_config.config,
+            repo.save_places,
+            reserve=lambda n: repo.use_google_quota(GOOGLE_QUOTA_SKU, n),
+        )
+        _save_state(name, repo, run, run_config, source)
         run.stats.items_seen += new + known
         run.stats.leads_new += new
         run.stats.leads_skipped += known

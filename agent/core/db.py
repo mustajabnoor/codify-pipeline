@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from agent.sources.google_maps import FoundPlace
 
 log = logging.getLogger(__name__)
+# Google calls a dry run may make (they aren't counted against the month's budget).
+DRY_RUN_GOOGLE_CALLS = 10
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,15 @@ class Repository(DedupeLookup, Protocol):
     def apollo_contact_lookups(self) -> int | None:
         """Leads per run Apollo may look up a contact for, set on the Settings
         page (app_settings.apollo_contact_lookups_per_run); None if unknown."""
+        ...
+
+    def use_google_quota(self, sku: str, wanted: int) -> int:
+        """Reserve up to `wanted` Google calls of `sku` from this month's free
+        budget (public.use_google_quota); returns how many were granted."""
+        ...
+
+    def google_quota_left(self, sku: str) -> int | None:
+        """What is left of this month's Google budget for `sku`; None if unknown."""
         ...
 
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
@@ -262,6 +273,9 @@ class MemoryRepository:
         self.places: dict[str, dict[str, Any]] = {}  # by place_id
         self.ai_on = True
         self.apollo_contacts: int | None = None
+        # This month's Google budget per SKU (public.use_google_quota).
+        self.google_limits: dict[str, int] = {"text_search": 900, "place_details": 900}
+        self.google_used: dict[str, int] = {}
 
     def save_places(self, places: "list[FoundPlace]") -> tuple[int, int]:
         now = datetime.now(UTC).isoformat()
@@ -304,6 +318,15 @@ class MemoryRepository:
 
     def apollo_contact_lookups(self) -> int | None:
         return self.apollo_contacts
+
+    def use_google_quota(self, sku: str, wanted: int) -> int:
+        left = self.google_quota_left(sku) or 0
+        granted = max(0, min(wanted, left))
+        self.google_used[sku] = self.google_used.get(sku, 0) + granted
+        return granted
+
+    def google_quota_left(self, sku: str) -> int | None:
+        return max(0, self.google_limits.get(sku, 0) - self.google_used.get(sku, 0))
 
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
         self.platform_runs.extend(runs)
@@ -462,6 +485,7 @@ class DryRunRepository(MemoryRepository):
         super().__init__()
         self._reader = reader
         self._out = out
+        self._dry_google_used: dict[str, int] = {}
 
     def _emit(self, payload: dict[str, Any]) -> None:
         print(json.dumps(payload, default=str), file=self._out or sys.stdout, flush=True)
@@ -495,6 +519,26 @@ class DryRunRepository(MemoryRepository):
 
     def apollo_contact_lookups(self) -> int | None:
         return self._reader.apollo_contact_lookups() if self._reader else None
+
+    def use_google_quota(self, sku: str, wanted: int) -> int:
+        """Dry runs still call Google: at most DRY_RUN_GOOGLE_CALLS, and only
+        while the month's real budget has them. Nothing is recorded (the
+        budget's margin below the free 1,000 covers them)."""
+        used = self._dry_google_used.get(sku, 0)
+        left = self._reader.google_quota_left(sku) if self._reader else None
+        # The real budget doesn't go down during a dry run (nothing is
+        # recorded), so the dry run's own count is held to the smaller cap.
+        cap = DRY_RUN_GOOGLE_CALLS if left is None else min(DRY_RUN_GOOGLE_CALLS, left)
+        granted = max(0, min(wanted, cap - used))
+        self._dry_google_used[sku] = used + granted
+        if not granted:
+            log.info(
+                "dry run: no %s calls left (dry runs do at most %d)", sku, DRY_RUN_GOOGLE_CALLS
+            )
+        return granted
+
+    def google_quota_left(self, sku: str) -> int | None:
+        return self._reader.google_quota_left(sku) if self._reader else None
 
     def record_platform_runs(self, runs: list[PlatformRun]) -> None:
         for run in runs:
@@ -654,6 +698,14 @@ class SupabaseRepository:
     def ai_enabled(self) -> bool:
         rows = self._db.table("app_settings").select("ai_enabled").limit(1).execute().data
         return bool(rows[0]["ai_enabled"]) if rows else True
+
+    def use_google_quota(self, sku: str, wanted: int) -> int:
+        granted = self._db.rpc("use_google_quota", {"sku": sku, "wanted": wanted}).execute().data
+        return granted if isinstance(granted, int) else 0
+
+    def google_quota_left(self, sku: str) -> int | None:
+        left = self._db.rpc("google_quota_left", {"sku": sku}).execute().data
+        return left if isinstance(left, int) else None
 
     def apollo_contact_lookups(self) -> int | None:
         try:
