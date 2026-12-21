@@ -8,20 +8,26 @@ not Google's). The dashboard's Local businesses page (/places) fetches each
 business's details live from Google when it is shown and never saves them.
 Nothing from Google's responses is logged.
 
-Platform google_maps. Per run, for this week's share of the (country, city,
-category) pairs (each pair once every `rotation_weeks` weeks):
+Platform google_maps. Each (weekly) run continues through the (country, city,
+category) pairs where the last run stopped (a cursor in source_configs.state,
+wrapping to the start; an edited list starts over) and, per pair:
   POST places:searchText {"textQuery": "<category> in <city>, <country>"}
   field mask places.id, places.websiteUri, places.businessStatus
-and keep OPERATIONAL places without a websiteUri. New place IDs are added to
-the places table; known ones get last_seen_at. At most `max_searches_per_run`
-searches. These businesses are a worklist, not leads: no AI scoring, no
-contact search.
+keeping OPERATIONAL places without a websiteUri. New place IDs are added to
+the places table; known ones get last_seen_at. These businesses are a
+worklist, not leads: no AI scoring, no contact search.
+
+Google's free quota: Text Search (Enterprise SKU) is free for 1,000 requests a
+calendar month (Pacific time). Every search first reserves one from the
+month's budget (public.use_google_quota, 900 by default); when it is used up
+the run stops until next month. At most `max_searches_per_run` (200) a run,
+so 4-5 weekly runs fit the month. Dry runs do at most 10 and record none.
 """
 
+import hashlib
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
 from typing import Any, ClassVar
 
 import httpx
@@ -99,10 +105,13 @@ COUNTRIES: dict[str, list[str]] = {
 DEFAULT_CONFIG: dict[str, Any] = {
     "countries": COUNTRIES,
     "categories": CATEGORIES,
-    "rotation_weeks": 4,
-    "max_searches_per_run": 700,
+    "max_searches_per_run": 200,
     "request_delay_seconds": 0.2,
 }
+# source_configs.state key of the pair cursor: {"next": <index>, "list": <hash>}.
+STATE_PAIRS = "pairs"
+# google_usage SKU the searches count against.
+QUOTA_SKU = "text_search"
 
 
 @dataclass(frozen=True)
@@ -137,12 +146,11 @@ def all_pairs(config: dict[str, Any]) -> list[SearchPair]:
     ]
 
 
-def search_pairs(config: dict[str, Any], today: date) -> list[SearchPair]:
-    """This week's share: pair i is searched in ISO weeks where
-    week % rotation_weeks == i % rotation_weeks, so every pair once per cycle."""
-    rotation = max(1, int(config.get("rotation_weeks") or 1))
-    week = today.isocalendar().week
-    return [p for i, p in enumerate(all_pairs(config)) if i % rotation == week % rotation]
+def pairs_hash(pairs: list[SearchPair]) -> str:
+    """Changes when the countries, cities or categories are edited, which
+    restarts the cursor."""
+    text = "\n".join(p.query for p in pairs)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def parse_search(data: Any) -> list[str]:
@@ -219,6 +227,8 @@ class PlacesClient:
 
 # Saves found places; returns (new, already known).
 SavePlaces = Callable[[list[FoundPlace]], tuple[int, int]]
+# Reserves n calls from this month's Google budget; returns how many were granted.
+Reserve = Callable[[int], int]
 
 
 class GoogleMapsSource(Source):
@@ -238,28 +248,31 @@ class GoogleMapsSource(Source):
         config: dict[str, Any],
         save: SavePlaces,
         *,
-        today: date | None = None,
+        reserve: Reserve,
         sleep: Callable[[float], None] = time.sleep,
     ) -> tuple[int, int, int]:
-        """Run this week's searches. Returns (searches, new places, known places)."""
+        """Search the next pairs, as many as max_searches_per_run and this
+        month's Google budget allow. Returns (searches, new places, known places)."""
         config = {**DEFAULT_CONFIG, **config}
-        pairs = search_pairs(config, today or datetime.now(UTC).date())
-        cap = int(config["max_searches_per_run"])
-        if len(pairs) > cap:
-            self.report_error(
-                f"{len(pairs)} searches due this week, more than max_searches_per_run ({cap}); "
-                f"the first {cap} run (raise the cap or rotation_weeks)",
-                platform=PLATFORM,
-            )
-            pairs = pairs[:cap]
+        pairs = all_pairs(config)
+        if not pairs:
+            self.report_error("google_maps config has no cities or categories", platform=PLATFORM)
+            return 0, 0, 0
+        cap = max(0, int(config["max_searches_per_run"]))
+        start = self._start_index(pairs)
         delay = float(config["request_delay_seconds"])
         key = self.settings.google_places_api_key
         assert key is not None  # required_settings
         client = PlacesClient(key.get_secret_value(), self.transport)
-        searches = new = known = 0
+        searches = new = known = done = 0
+        quota_out = False
         try:
-            for pair in pairs:
-                if searches:
+            for step in range(min(cap, len(pairs))):
+                pair = pairs[(start + step) % len(pairs)]
+                if reserve(1) < 1:
+                    quota_out = True
+                    break
+                if step:
                     sleep(delay)
                 try:
                     data = client.search_text(pair.query)
@@ -267,10 +280,12 @@ class GoogleMapsSource(Source):
                     self.report_error(
                         f"Google Places stopped for this run: {exc}", platform=PLATFORM
                     )
-                    break
+                    break  # the cursor stays on this pair
                 except PlacesError as exc:
                     self.report_error(str(exc), query=pair.query, platform=PLATFORM)
+                    done += 1  # searched again on the next pass
                     continue
+                done += 1
                 searches += 1
                 self.fetched(PLATFORM)
                 found = [
@@ -283,8 +298,25 @@ class GoogleMapsSource(Source):
                     known += seen
         finally:
             client.close()
+        next_index = (start + done) % len(pairs)
+        # Saved by the runner after a real run, if it changed.
+        self.state = {**self.state, STATE_PAIRS: {"next": next_index, "list": pairs_hash(pairs)}}
+        if quota_out:
+            self.log.info(
+                "Google Maps: this month's free Google quota is used up after %d searches; "
+                "the next ones run next month",
+                searches,
+            )
         self.log.info(
-            "Google Maps: %d of %d searches, %d new businesses without a website, %d known",
-            searches, len(pairs), new, known,
+            "Google Maps: %d searches (pairs %d-%d of %d), %d new businesses without a "
+            "website, %d known; next run starts at pair %d",
+            searches, start + 1, start + done, len(pairs), new, known, next_index + 1,
         )  # fmt: skip
         return searches, new, known
+
+    def _start_index(self, pairs: list[SearchPair]) -> int:
+        saved = self.state.get(STATE_PAIRS)
+        if not isinstance(saved, dict) or saved.get("list") != pairs_hash(pairs):
+            return 0
+        index = saved.get("next")
+        return index if isinstance(index, int) and 0 <= index < len(pairs) else 0

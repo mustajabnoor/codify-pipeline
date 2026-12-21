@@ -3,9 +3,10 @@
 import { refresh } from "next/cache";
 
 import { requireMember } from "@/lib/auth";
-import { PLACE_STATUSES, type PlaceStatus } from "@/lib/places";
+import { buildPlaceView, googleMonth, lookupsUsedUpMessage, type PlaceView } from "@/lib/place-view";
+import { PLACE_STATUSES, type PlaceStatus, placeDetails, placesKey } from "@/lib/places";
 import { createClient } from "@/lib/supabase/server";
-import { NO_MESSAGE_STATUSES } from "@/lib/whatsapp";
+import { NO_MESSAGE_STATUSES, type Template } from "@/lib/whatsapp";
 
 export type PlaceResult = { ok: boolean; error?: string };
 
@@ -77,4 +78,33 @@ export async function undoMessaged(placeId: string, followUp: boolean): Promise<
     () => ({ status: "new", messaged_at: null, messaged_by: null, followed_up_at: null }),
     { status: "messaged" },
   );
+}
+
+export type DetailsLoad = ({ ok: true } & PlaceView) | { ok: false; error: string };
+
+/**
+ * Google's details for one business, when its card is opened: one Place
+ * Details lookup from this month's free Google budget (use_google_quota),
+ * nothing once it's used up. Returned for display only; never stored.
+ */
+export async function loadPlaceDetails(placeId: string): Promise<DetailsLoad> {
+  await requireMember();
+  if (!PLACE_ID.test(placeId)) return { ok: false, error: "Unknown place." };
+  const key = placesKey();
+  if (!key) return { ok: false, error: "Google details are off: GOOGLE_PLACES_API_KEY isn't set in Vercel." };
+  const supabase = await createClient();
+  const [place, templates] = await Promise.all([
+    supabase.from("places").select("country, city, category").eq("place_id", placeId).maybeSingle(),
+    supabase.from("whatsapp_templates").select("kind, category, language, body"),
+  ]);
+  if (place.error) return { ok: false, error: `Could not load the business: ${place.error.message}` };
+  if (!place.data) return { ok: false, error: "Unknown place." };
+
+  const { data: granted, error } = await supabase.rpc("use_google_quota", { sku: "place_details", wanted: 1 });
+  if (error) return { ok: false, error: `Could not check this month's Google quota: ${error.message}` };
+  if (!granted) return { ok: false, error: lookupsUsedUpMessage(googleMonth(new Date())) };
+
+  const live = await placeDetails(key, placeId);
+  if (!live.ok) return { ok: false, error: live.error };
+  return { ok: true, ...buildPlaceView(live.details, place.data, (templates.data ?? []) as Template[]) };
 }

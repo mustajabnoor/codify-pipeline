@@ -9,29 +9,12 @@ import { Input } from "@/components/ui/input";
 import { requireMember } from "@/lib/auth";
 import { formatDate, formatDateTime } from "@/lib/labels";
 import { cleanSearch } from "@/lib/leads/filters";
-import {
-  PLACE_STATUS_LABELS,
-  PLACE_STATUSES,
-  type PlaceStatus,
-  placeDetails,
-  placesKey,
-  telLink,
-} from "@/lib/places";
+import { googleMonth } from "@/lib/place-view";
+import { PLACE_STATUS_LABELS, PLACE_STATUSES, type PlaceStatus, placesKey } from "@/lib/places";
 import { createClient } from "@/lib/supabase/server";
-import {
-  DAILY_MESSAGE_GUIDE,
-  defaultLanguage,
-  FOLLOW_UP_AFTER_DAYS,
-  fillTemplate,
-  type Language,
-  LANGUAGES,
-  pickTemplate,
-  type Template,
-  type TemplateKind,
-  whatsappLink,
-} from "@/lib/whatsapp";
+import { DAILY_MESSAGE_GUIDE, FOLLOW_UP_AFTER_DAYS } from "@/lib/whatsapp";
 
-import { type LiveDetails, PlaceCard, type PlaceRow, type WhatsAppLinks } from "./place-card";
+import { PlaceCard, type PlaceRow } from "./place-card";
 
 export const metadata: Metadata = { title: "Local businesses" };
 
@@ -54,9 +37,10 @@ export default function PlacesPage({ searchParams }: PageProps<"/places">) {
         </p>
         <h1 className="text-xl font-semibold">Local businesses without a website</h1>
         <p className="text-sm text-muted-foreground">
-          Found each week on Google Maps. Only Google&apos;s place IDs are stored: name, address and phone are loaded
-          from Google each time you open this page, as Google&apos;s terms require. Status and notes are yours.
-          WhatsApp opens with your message typed in; you press Send.
+          Found each week on Google Maps. Only Google&apos;s place IDs are stored: a business&apos;s name, address and
+          phone are loaded from Google when you press Show details (one of the month&apos;s free lookups), as
+          Google&apos;s terms require. Status and notes are yours. WhatsApp opens with your message typed in; you
+          press Send.
         </p>
       </div>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Loading businesses…</p>}>
@@ -105,73 +89,40 @@ async function Places({ searchParams }: Pick<PageProps<"/places">, "searchParams
   // Messages opened today (Karachi), first messages and follow-ups.
   const pkt = 5 * 3_600_000;
   const todayStart = new Date(Math.floor((now + pkt) / 86_400_000) * 86_400_000 - pkt).toISOString();
-  const [{ data, count, error }, config, templateRows, sentFirst, sentFollowUp] = await Promise.all([
+  const month = googleMonth(new Date(now));
+  const [{ data, count, error }, config, sentFirst, sentFollowUp, usage, limits] = await Promise.all([
     query,
     supabase.from("source_configs").select("config").eq("source", "google_maps").limit(1).maybeSingle(),
-    supabase.from("whatsapp_templates").select("kind, category, language, body"),
     supabase.from("places").select("place_id", { count: "exact", head: true }).gte("messaged_at", todayStart),
     supabase.from("places").select("place_id", { count: "exact", head: true }).gte("followed_up_at", todayStart),
+    supabase.from("google_usage").select("sku, used").eq("month", month),
+    supabase
+      .from("app_settings")
+      .select("google_text_search_monthly_limit, google_place_details_monthly_limit")
+      .maybeSingle(),
   ]);
   if (error) throw new Error(`Could not load businesses: ${error.message}`);
-  const templates = (templateRows.data ?? []) as Template[];
+  const used = (sku: string) => usage.data?.find((u) => u.sku === sku)?.used ?? 0;
   const messagedToday = (sentFirst.count ?? 0) + (sentFollowUp.count ?? 0);
   const settings = (config.data?.config ?? {}) as { countries?: Record<string, string[]>; categories?: string[] };
   const countries = Object.keys(settings.countries ?? {}).sort();
   const categories = settings.categories ?? [];
 
-  // Google's details: fetched now, for this page view only.
+  // Our own fields only: Google's details load when a card is opened.
   const key = placesKey();
-  const rows: PlaceRow[] = await Promise.all(
-    data.map(async (p): Promise<PlaceRow> => {
-      let details: LiveDetails = { ok: false, error: "GOOGLE_PLACES_API_KEY isn't set in Vercel." };
-      let whatsapp: WhatsAppLinks | null = null;
-      if (key) {
-        const live = await placeDetails(key, p.place_id);
-        if (live.ok && live.details.internationalPhone) {
-          // Built for this page view only: Google's name and number are never stored.
-          const values = { name: live.details.name, city: p.city, type: p.category };
-          const link = (kind: TemplateKind, language: Language) => {
-            const template = pickTemplate(templates, kind, p.category, language);
-            return template
-              ? whatsappLink(live.details.internationalPhone, fillTemplate(template.body, values, language))
-              : null;
-          };
-          const links = Object.fromEntries(
-            LANGUAGES.map((l) => [l, { first: link("first", l), followUp: link("follow_up", l) }]),
-          ) as WhatsAppLinks["links"];
-          if (LANGUAGES.some((l) => links[l].first)) whatsapp = { language: defaultLanguage(p.country), links };
-        }
-        details = live.ok
-          ? {
-              ok: true,
-              name: live.details.name,
-              address: live.details.address,
-              type: live.details.type,
-              phone: live.details.phone ?? live.details.internationalPhone,
-              mapsUrl: live.details.mapsUrl,
-              website: live.details.website,
-              closed: Boolean(live.details.businessStatus && live.details.businessStatus !== "OPERATIONAL"),
-              tel: telLink(live.details.internationalPhone),
-            }
-          : { ok: false, error: live.error };
-      }
-      return {
-        placeId: p.place_id,
-        country: p.country,
-        city: p.city,
-        category: p.category,
-        status: p.status as PlaceStatus,
-        notes: p.notes,
-        firstSeen: formatDate(p.first_seen_at),
-        messagedAt: p.messaged_at ? formatDateTime(p.messaged_at) : null,
-        messagedBy: p.messaged_by,
-        followedUpAt: p.followed_up_at ? formatDateTime(p.followed_up_at) : null,
-        followUpDue: p.status === "messaged" && !p.followed_up_at && !!p.messaged_at && p.messaged_at <= followUpBefore,
-        details,
-        whatsapp,
-      };
-    }),
-  );
+  const rows: PlaceRow[] = data.map((p) => ({
+    placeId: p.place_id,
+    country: p.country,
+    city: p.city,
+    category: p.category,
+    status: p.status as PlaceStatus,
+    notes: p.notes,
+    firstSeen: formatDate(p.first_seen_at),
+    messagedAt: p.messaged_at ? formatDateTime(p.messaged_at) : null,
+    messagedBy: p.messaged_by,
+    followedUpAt: p.followed_up_at ? formatDateTime(p.followed_up_at) : null,
+    followUpDue: p.status === "messaged" && !p.followed_up_at && !!p.messaged_at && p.messaged_at <= followUpBefore,
+  }));
 
   const total = count ?? rows.length;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -225,6 +176,13 @@ async function Places({ searchParams }: Pick<PageProps<"/places">, "searchParams
         {!key && " · Google details are off until GOOGLE_PLACES_API_KEY is set in Vercel (Production)."}
         {" · "}WhatsApp messages opened today: {messagedToday}
       </p>
+      {limits.data && (
+        <p className="text-xs text-muted-foreground">
+          Google&apos;s free quota this month: {used("text_search")} of {limits.data.google_text_search_monthly_limit}{" "}
+          searches · {used("place_details")} of {limits.data.google_place_details_monthly_limit} detail lookups. The
+          weekly search stops at the limit and details pause until the 1st (Pacific time).
+        </p>
+      )}
       {messagedToday >= DAILY_MESSAGE_GUIDE && (
         <p className="rounded-md border border-amber-500/50 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
           That&apos;s {messagedToday} today. WhatsApp may restrict a number that many people block or report: keep to

@@ -410,8 +410,7 @@ insert into public.source_configs (source, name, config, schedule, enabled) valu
       "accountant",
       "cleaning service"
     ],
-    "rotation_weeks": 4,
-    "max_searches_per_run": 700,
+    "max_searches_per_run": 200,
     "request_delay_seconds": 0.2
   }',
   '15 5 * * 2', true
