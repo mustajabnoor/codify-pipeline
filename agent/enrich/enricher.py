@@ -1,6 +1,14 @@
-"""Find a decision-maker's email for a new lead (Apollo, Prospeo, Hunter, in
-the order given) and verify it (MillionVerifier). Runs after scoring, only for
-leads worth contacting, so credits aren't spent on rejects."""
+"""Find a decision-maker's email for a lead (Apollo, Prospeo, Hunter, in the
+order given) and verify it (MillionVerifier). Runs after scoring, for every
+lead whatever its score (owner's decision, 2026-12-21), within each provider's
+per-run cap.
+
+A lead without a website first gets one looked up by its company name
+(agent/enrich/website.py; not for SEC Form D leads, whose source already
+tried). With none found, a named decision-maker is looked up by name and
+company (`name_finder`): the email is kept only when the provider lists the
+same company as their employer and the address isn't at a free email
+provider; its domain then becomes the lead's website."""
 
 import logging
 import re
@@ -9,20 +17,27 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agent.core.models import ContactIn, EmailStatus, LeadCandidate
-from agent.core.normalize import normalize_email
+from agent.core.models import ContactIn, EmailStatus, LeadCandidate, LeadSource
+from agent.core.normalize import (
+    FREE_MAIL_DOMAINS,
+    email_domain,
+    normalize_domain,
+    normalize_email,
+)
+from agent.enrich import website
 from agent.enrich.providers import (
+    Apollo,
     ContactFinder,
     EnrichError,
+    Hunter,
     MillionVerifier,
     Person,
     ProviderStopped,
 )
+from agent.sources.database import Company
 
 log = logging.getLogger(__name__)
 
-# Leads scoring below this are saved without a contact search.
-MIN_SCORE = 6
 # Providers tried for each lead, first to last, until one gives a usable email.
 PROVIDER_ORDER = ("apollo", "prospeo", "hunter")
 # Leads each provider may look up per run; the rest go to the next provider, or
@@ -33,6 +48,11 @@ DEFAULT_MAX_LOOKUPS = 10
 # no email, is at another domain or bounces. With Apollo and Prospeo each try
 # reveals one email (one credit).
 MAX_VERIFY_PER_LEAD = 2
+# Website lookups by company name per run (Apollo: up to 2 credits each, the
+# search and the enrichment; Hunter: 1 credit when found, on a 50-a-month plan).
+WEBSITE_LOOKUPS_PER_RUN = {"apollo": 20, "hunter": 2}
+# Sources whose collector already looked their companies' websites up by name.
+WEBSITE_TRIED_PLATFORMS = frozenset({"sec_form_d"})
 
 # Titles that can buy development work, best first.
 _TITLE_TIERS = [
@@ -96,11 +116,16 @@ class Enricher:
             f.name: limits if isinstance(limits, int) else limits.get(f.name, DEFAULT_MAX_LOOKUPS)
             for f in self.finders
         }
+        self.website_lookups_left = dict(WEBSITE_LOOKUPS_PER_RUN)
 
     def __call__(self, candidate: LeadCandidate) -> LeadCandidate:
         note = self._skip_reason(candidate)
+        extra: dict[str, Any] = {}
+        if note is None and not candidate.domain:
+            candidate, note, extra = self._without_website(candidate)
         if note is None:
             note = self._enrich(candidate)
+        note = {**note, **extra}
         contact = note.pop("contact", None)
         metadata = {**candidate.signal.metadata, "enrichment": note}
         update: dict[str, Any] = {
@@ -114,11 +139,8 @@ class Enricher:
         return [f for f in self.finders if self.lookups_left[f.name] > 0]
 
     def _skip_reason(self, candidate: LeadCandidate) -> dict[str, Any] | None:
-        score = candidate.assessment.fit_score if candidate.assessment else None
-        if not candidate.domain:
-            reason = "no domain"
-        elif score is None or score < MIN_SCORE:
-            reason = f"score below {MIN_SCORE}"
+        if not candidate.domain and not _has_company(candidate):
+            reason = "no company"  # e.g. a Reddit user: the draft is a reply
         elif candidate.emails:
             reason = "email already known"
         elif not self.finders:
@@ -128,6 +150,153 @@ class Enricher:
         else:
             return None
         return {"skipped": reason}
+
+    # --- leads without a website ---------------------------------------------
+
+    def _without_website(
+        self, candidate: LeadCandidate
+    ) -> tuple[LeadCandidate, dict[str, Any] | None, dict[str, Any]]:
+        """(candidate, note, extra): the website found by name (note None: the
+        usual domain search follows), else the outcome of the name lookup."""
+        looked_up = candidate.signal.platform in WEBSITE_TRIED_PLATFORMS
+        if not looked_up:
+            company, looked_up = self._website_by_name(candidate)
+            if company is not None:
+                found = _with_domain(candidate, company.domain)
+                return found, None, {"domain_from": f"{company.platform}:company_name"}
+        named = [c for c in candidate.contacts if c.full_name and _is_buyer(c.role)]
+        if not named:
+            # Not looked up for lack of budget: tried again on a later run.
+            reason = "no website or named person" if looked_up else "run limit reached"
+            return candidate, {"skipped": reason}, {}
+        note = self._by_name(candidate, named[0].full_name or "")
+        domain = note.pop("domain", None)
+        if domain:
+            candidate = _with_domain(candidate, domain)
+        return candidate, note, {}
+
+    def _website_by_name(self, candidate: LeadCandidate) -> tuple[Company | None, bool]:
+        """The company's website from its name: Apollo, then Hunter, each
+        within its per-run budget and on an exact-name match only. Also
+        whether any provider was asked."""
+        name, city = candidate.company_name, candidate.city
+        asked = False
+        for finder in list(self.finders):
+            budget = self.website_lookups_left.get(finder.name, 0)
+            if budget <= 0 or not isinstance(finder, Apollo | Hunter):
+                continue
+            self.website_lookups_left[finder.name] = budget - 1
+            asked = True
+            try:
+                if isinstance(finder, Apollo):
+                    company = website.apollo_company(finder.api, name, city)
+                else:
+                    company = website.hunter_company(finder, name)
+            except ProviderStopped as exc:
+                self._report_error(f"website lookup stopped for this run: {exc}")
+                self.website_lookups_left[finder.name] = 0
+                continue
+            except EnrichError as exc:
+                self._report_error(
+                    f"website lookup failed: {exc}", source_url=candidate.signal.source_url
+                )
+                continue
+            if company is not None:
+                return company, True
+        return None, asked
+
+    def _by_name(self, candidate: LeadCandidate, full_name: str) -> dict[str, Any]:
+        """A named person's email by name and company. Kept only when the
+        provider lists our company as their employer and the address isn't at
+        a free email provider; the note's `domain` is then the company's."""
+        tried: dict[str, str] = {}
+        attempts: list[dict[str, Any]] = []
+        for finder in self._available():
+            self.lookups_left[finder.name] -= 1
+            attempt: dict[str, Any] = {"provider": finder.name, "method": "name_finder"}
+            try:
+                person = finder.name_finder(full_name, candidate.company_name)
+            except ProviderStopped as exc:
+                self._report_error(f"enrichment stopped for this run: {exc}")
+                self.finders.remove(finder)
+                attempts.append({**attempt, "error": str(exc)})
+                continue
+            except (EnrichError, ValidationError) as exc:
+                self._report_error(
+                    f"enrichment failed: {exc}", source_url=candidate.signal.source_url
+                )
+                attempts.append({**attempt, "error": str(exc)})
+                continue
+            found = self._accept_by_name(finder, person, candidate, tried)
+            attempts.append({**attempt, "found": found is not None})
+            if found is not None:
+                contact, domain = found
+                note: dict[str, Any] = {
+                    "provider": finder.name,
+                    "method": "name_finder",
+                    "verified": tried,
+                    "found": True,
+                    "contact": contact,
+                    "domain": domain,
+                    "domain_from": f"{finder.name}:name_finder",
+                }
+                if len(attempts) > 1:
+                    note["attempts"] = attempts
+                return note
+        if not attempts:
+            return {"skipped": "run limit reached"}
+        answered = [a for a in attempts if "error" not in a]
+        if not answered:
+            return {"error": attempts[-1]["error"]}
+        note = {"provider": answered[-1]["provider"], "method": "name_finder",
+                "verified": tried, "found": False}  # fmt: skip
+        if len(attempts) > 1:
+            note["attempts"] = attempts
+        return note
+
+    def _accept_by_name(
+        self,
+        finder: ContactFinder,
+        person: Person | None,
+        candidate: LeadCandidate,
+        tried: dict[str, str],
+    ) -> tuple[ContactIn, str] | None:
+        if person is None or not person.email:
+            return None
+        if not website.same_company(person.company, candidate.company_name):
+            log.info(
+                "%s: %s's employer %r isn't the same company",
+                candidate.company_name, finder.name, person.company,
+            )  # fmt: skip
+            return None
+        email = normalize_email(person.email)
+        if email is None or self._is_blocked(email):
+            tried[person.email] = "do_not_contact" if email else "malformed"
+            return None
+        host = email_domain(email)
+        if host in FREE_MAIL_DOMAINS:
+            tried[email] = "free_mail"
+            return None
+        company_domain = normalize_domain(person.company_domain)
+        domain = company_domain if company_domain and _same_domain(email, company_domain) else None
+        domain = domain or normalize_domain(host)
+        if not domain or email in tried:
+            return None
+        status, result = self._verify(email)
+        tried[email] = result
+        if status is EmailStatus.INVALID:
+            return None
+        contact = ContactIn(
+            full_name=person.full_name,
+            role=person.position,
+            email=email,
+            email_status=status,
+            phone=person.phone_number,
+            linkedin_url=person.linkedin,
+            x_url=_x_url(person.twitter),
+            found_via=f"{finder.name}:name_finder",
+        )
+        return contact, domain
 
     def _enrich(self, candidate: LeadCandidate) -> dict[str, Any]:
         """Ask each provider in turn. The note describes the provider that
@@ -271,6 +440,17 @@ class Enricher:
         if not matched:
             merged.append(found.model_copy(update={"is_primary": primary}))
         return merged
+
+
+def _has_company(candidate: LeadCandidate) -> bool:
+    """A real company to look up by name (a Reddit lead is a person, u/<name>)."""
+    return candidate.source is not LeadSource.SOCIAL and not candidate.company_name.startswith("u/")
+
+
+def _with_domain(candidate: LeadCandidate, domain: str) -> LeadCandidate:
+    return candidate.model_copy(
+        update={"domain": domain, "website": candidate.website or f"https://{domain}"}
+    )
 
 
 def _is_buyer(role: str | None) -> bool:

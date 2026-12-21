@@ -1,5 +1,6 @@
 """The AI step for a new lead: extract company facts (cheap model), score the
-fit, and draft the first message unless the lead is a reject."""
+fit, search for a contact and draft the first message, whatever the score (a
+low score still marks the lead rejected)."""
 
 from collections.abc import Callable
 from decimal import Decimal
@@ -156,18 +157,34 @@ class Assessor:
         assessment = self.run("score", SCORE_PROMPT, lead_brief(candidate), Assessment)
         prompts["score"] = SCORE_PROMPT
         candidate = candidate.model_copy(update={"assessment": assessment})
-        outreach = None
-        if not assessment.is_reject:
-            # Between scoring and drafting: rejects cost no lookup credits, and
-            # the draft can address the contact found.
-            if self.enrich:
-                candidate = self.enrich(candidate)
-            draft = self.run("draft", DRAFT_PROMPT, draft_brief(candidate, assessment), Draft)
-            outreach = OutreachDraft(
-                channel=draft.best_channel, subject=draft.subject, body=draft.body
-            )
-            prompts["draft"] = DRAFT_PROMPT
+        # Every lead gets a contact search and a draft, whatever its score
+        # (owner's decision, 2026-12-21); a low score still marks it rejected.
+        # The search comes first so the draft can address the contact found.
+        if self.enrich:
+            candidate = self.enrich(candidate)
+        draft = self.run("draft", DRAFT_PROMPT, draft_brief(candidate, assessment), Draft)
+        outreach = OutreachDraft(channel=draft.best_channel, subject=draft.subject, body=draft.body)
+        prompts["draft"] = DRAFT_PROMPT
         signal = candidate.signal.model_copy(
             update={"metadata": {**candidate.signal.metadata, "ai_prompts": prompts}}
+        )
+        return candidate.model_copy(update={"signal": signal, "outreach": outreach})
+
+    def complete(self, candidate: LeadCandidate, *, draft: bool) -> LeadCandidate:
+        """For a stored lead that is already scored (the email catch-up): the
+        contact search, then a draft if `draft` (it has none yet)."""
+        assessment = candidate.assessment
+        assert assessment is not None
+        if self.enrich:
+            candidate = self.enrich(candidate)
+        if not draft:
+            return candidate
+        written = self.run("draft", DRAFT_PROMPT, draft_brief(candidate, assessment), Draft)
+        prompts = {**(candidate.signal.metadata.get("ai_prompts") or {}), "draft": DRAFT_PROMPT}
+        signal = candidate.signal.model_copy(
+            update={"metadata": {**candidate.signal.metadata, "ai_prompts": prompts}}
+        )
+        outreach = OutreachDraft(
+            channel=written.best_channel, subject=written.subject, body=written.body
         )
         return candidate.model_copy(update={"signal": signal, "outreach": outreach})

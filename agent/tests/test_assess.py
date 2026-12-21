@@ -75,13 +75,15 @@ def test_collected_fields_are_not_overwritten() -> None:
     assert result.tech_stack == ["bubble"]
 
 
-def test_reject_gets_no_draft() -> None:
+def test_reject_is_still_drafted_but_stays_rejected() -> None:
+    """Every lead gets a draft whatever its score (owner's decision,
+    2026-12-21); a low score still marks it rejected."""
     ai = FakeAI(score=3)
     result = Assessor(ai, Spend())(make_candidate())
-    assert ai.tasks == ["extract", "score"]
-    assert result.outreach is None
+    assert ai.tasks == ["extract", "score", "draft"]
+    assert result.outreach is not None
     assert result.lead_row()["status"] == "rejected"
-    assert "draft" not in result.signal.metadata["ai_prompts"]
+    assert "draft" in result.signal.metadata["ai_prompts"]
 
 
 def test_failed_call_still_records_spend() -> None:

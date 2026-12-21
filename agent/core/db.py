@@ -17,10 +17,19 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol, TextIO
 from uuid import UUID, uuid4
 
+from pydantic import ValidationError
+
 from agent.core.config import Settings
 from agent.core.dedupe import DedupeLookup
 from agent.core.errors import DuplicateLeadError, DuplicateSignalError
-from agent.core.models import LeadCandidate, LeadSource, RunStats, RunStatus, SourceConfig
+from agent.core.models import (
+    LeadAssessment,
+    LeadCandidate,
+    LeadSource,
+    RunStats,
+    RunStatus,
+    SourceConfig,
+)
 from agent.core.platforms import PlatformRun
 
 if TYPE_CHECKING:
@@ -39,6 +48,8 @@ class StoredLead:
     lead_id: UUID
     candidate: LeadCandidate
     contact_ids: list[str]
+    # Whether it already has an outreach draft (the email catch-up drafts it if not).
+    has_outreach: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,18 @@ class Repository(DedupeLookup, Protocol):
     def save_assessment(self, stored: StoredLead, assessed: LeadCandidate) -> bool:
         """Store a later AI assessment: score fields, filled-in facts, contacts,
         draft. False if the lead was scored or moved on in the meantime."""
+        ...
+
+    def leads_without_email(self, source: str, limit: int) -> list[StoredLead]:
+        """Scored leads of this first_source (new, reviewing or rejected) with
+        no email yet whose contact search predates searching every lead, or was
+        cut by a run's lookup cap; oldest first (needs_email_search)."""
+        ...
+
+    def save_enrichment(self, stored: StoredLead, enriched: LeadCandidate) -> bool:
+        """Store a later contact search: the contact found, the website it
+        gave (unless another lead has that domain), the search note, and a
+        draft if the lead had none."""
         ...
 
     def create_lead(self, candidate: LeadCandidate) -> UUID:
@@ -257,6 +280,65 @@ def _scored_activity(lead_id: UUID, assessed: LeadCandidate) -> dict[str, Any]:
     return {"lead_id": str(lead_id), "type": "lead_scored", "note": note, "actor": "agent"}
 
 
+# Contact-search notes from before every lead was searched (2026-12-21), and
+# the one a run's lookup cap leaves: such leads are searched again by the
+# daily email catch-up (agent/main.py email_backlog).
+RETRY_SEARCH_SKIPS = frozenset({"score below 6", "no domain", "run limit reached"})
+CATCH_UP_STATUSES = ("new", "reviewing", "rejected")
+# Leads read per page, and at most, when looking for ones to catch up.
+CATCH_UP_PAGE = 200
+CATCH_UP_SCAN_MAX = 5000
+
+
+def needs_email_search(signal: dict[str, Any], contacts: list[dict[str, Any]]) -> bool:
+    """No email yet, and the lead's first signal shows no search under the
+    current rules (none at all, or an old or capped skip)."""
+    if any(c.get("email") for c in contacts):
+        return False
+    note = (signal.get("metadata") or {}).get("enrichment")
+    return note is None or (isinstance(note, dict) and note.get("skipped") in RETRY_SEARCH_SKIPS)
+
+
+def _stored_assessment(lead: dict[str, Any]) -> LeadAssessment | None:
+    """The saved score, so a draft can be written for a stored lead."""
+    if lead.get("fit_score") is None:
+        return None
+    try:
+        return LeadAssessment.model_validate(
+            {
+                "fit_score": lead["fit_score"],
+                "score_reason": lead.get("score_reason") or "",
+                "service_fit": lead.get("service_fit") or [],
+                "pain_point": lead.get("pain_point") or "",
+            }
+        )
+    except ValidationError:
+        return None
+
+
+def _stored_for_search(
+    lead: dict[str, Any], signal: dict[str, Any], contacts: list[dict[str, Any]], drafts: int
+) -> StoredLead | None:
+    assessment = _stored_assessment(lead)
+    if assessment is None:
+        return None
+    candidate = LeadCandidate.from_stored(lead, signal, contacts)
+    candidate = candidate.model_copy(update={"assessment": assessment})
+    return StoredLead(UUID(str(lead["id"])), candidate, [c["id"] for c in contacts], drafts > 0)
+
+
+def _search_activity(lead_id: UUID, enriched: LeadCandidate, drafted: bool) -> dict[str, Any]:
+    note = enriched.signal.metadata.get("enrichment") or {}
+    found = next((c for c in enriched.contacts if c.email and c.found_via), None)
+    if note.get("found") and found:
+        text = f"contact found: {found.email} ({found.found_via})"
+    else:
+        text = f"contact search: {note.get('skipped') or note.get('error') or 'no email found'}"
+    if drafted:
+        text += "; draft written"
+    return {"lead_id": str(lead_id), "type": "contact_search", "note": text, "actor": "agent"}
+
+
 class MemoryRepository:
     def __init__(self) -> None:
         self.leads: dict[UUID, dict[str, Any]] = {}
@@ -376,6 +458,54 @@ class MemoryRepository:
                 assessed.outreach.outreach_row(stored.lead_id, _outreach_contact(own))
             )
         self.activities.append(_scored_activity(stored.lead_id, assessed))
+        return True
+
+    def leads_without_email(self, source: str, limit: int) -> list[StoredLead]:
+        found = []
+        leads = sorted(self.leads.items(), key=lambda item: _ts(item[1]["created_at"]))
+        for lead_id, lead in leads:
+            if lead["first_source"] != source or lead["status"] not in CATCH_UP_STATUSES:
+                continue
+            signals = sorted(
+                (
+                    s
+                    for s in self.signals.values()
+                    if s["lead_id"] == str(lead_id) and s["source"] == source
+                ),
+                key=lambda s: _ts(s["detected_at"]),
+            )
+            contacts = [c for c in self.contacts if c["lead_id"] == str(lead_id)]
+            if not signals or not needs_email_search(signals[0], contacts):
+                continue
+            drafts = sum(1 for o in self.outreach if o["lead_id"] == str(lead_id))
+            stored = _stored_for_search({**lead, "id": lead_id}, signals[0], contacts, drafts)
+            if stored is not None:
+                found.append(stored)
+            if len(found) >= limit:
+                break
+        return found
+
+    def save_enrichment(self, stored: StoredLead, enriched: LeadCandidate) -> bool:
+        lead = self.leads.get(stored.lead_id)
+        if not lead:
+            return False
+        domain = enriched.domain
+        if domain and not lead.get("domain") and self.lead_id_for_domain(domain) is None:
+            lead["domain"], lead["website"] = domain, enriched.website
+        updates, inserts = _contact_changes(stored, enriched)
+        by_id = {c["id"]: c for c in self.contacts}
+        for contact_id, row in updates:
+            by_id[contact_id].update(row)
+        self.contacts.extend({**row, "id": str(uuid4())} for row in inserts)
+        self.signals[stored.candidate.signal.source_url]["metadata"] = enriched.signal.metadata
+        drafted = bool(enriched.outreach and not stored.has_outreach)
+        if drafted:
+            assert enriched.outreach is not None
+            own = [c for c in self.contacts if c["lead_id"] == str(stored.lead_id)]
+            self.outreach.append(
+                enriched.outreach.outreach_row(stored.lead_id, _outreach_contact(own))
+            )
+        self.activities.append(_search_activity(stored.lead_id, enriched, drafted))
         return True
 
     def create_lead(self, candidate: LeadCandidate) -> UUID:
@@ -549,6 +679,22 @@ class DryRunRepository(MemoryRepository):
 
     def unscored_leads(self, source: str, limit: int) -> list[StoredLead]:
         return self._reader.unscored_leads(source, limit) if self._reader else []
+
+    def leads_without_email(self, source: str, limit: int) -> list[StoredLead]:
+        return self._reader.leads_without_email(source, limit) if self._reader else []
+
+    def save_enrichment(self, stored: StoredLead, enriched: LeadCandidate) -> bool:
+        self._emit(
+            {
+                "action": "save_enrichment",
+                "lead_id": str(stored.lead_id),
+                "domain": enriched.domain,
+                "contacts": [c.model_dump(mode="json") for c in enriched.contacts],
+                "enrichment": enriched.signal.metadata.get("enrichment"),
+                "draft": bool(enriched.outreach and not stored.has_outreach),
+            }
+        )
+        return True
 
     def save_assessment(self, stored: StoredLead, assessed: LeadCandidate) -> bool:
         self._emit(
@@ -815,6 +961,83 @@ class SupabaseRepository:
                 assessed.outreach.outreach_row(stored.lead_id, _outreach_contact(contacts))
             ).execute()
         self._db.table("activities").insert(_scored_activity(stored.lead_id, assessed)).execute()
+        return True
+
+    def leads_without_email(self, source: str, limit: int) -> list[StoredLead]:
+        # The search notes live in signal metadata, so leads are read a page at
+        # a time (oldest first) and filtered here.
+        found: list[StoredLead] = []
+        for start in range(0, CATCH_UP_SCAN_MAX, CATCH_UP_PAGE):
+            rows = (
+                self._db.table("leads")
+                .select(
+                    "*, signals(source, source_url, signal_type, title, raw_text, detected_at, "
+                    "metadata, platform), contacts(*), outreach(id)"
+                )
+                .eq("first_source", source)
+                .in_("status", list(CATCH_UP_STATUSES))
+                .not_.is_("fit_score", "null")
+                .order("created_at")
+                .order("id")
+                .range(start, start + CATCH_UP_PAGE - 1)
+                .execute()
+                .data
+            )
+            for row in rows:
+                signals = sorted(
+                    (s for s in row.get("signals") or [] if s["source"] == source),
+                    key=lambda s: s["detected_at"],
+                )
+                contacts = sorted(row.get("contacts") or [], key=lambda c: c["created_at"])
+                if not signals or not needs_email_search(signals[0], contacts):
+                    continue
+                stored = _stored_for_search(
+                    row, signals[0], contacts, len(row.get("outreach") or [])
+                )
+                if stored is not None:
+                    found.append(stored)
+                if len(found) >= limit:
+                    return found
+            if len(rows) < CATCH_UP_PAGE:
+                break
+        return found
+
+    def save_enrichment(self, stored: StoredLead, enriched: LeadCandidate) -> bool:
+        lead_id = str(stored.lead_id)
+        if enriched.domain and not stored.candidate.domain:
+            try:
+                self._db.table("leads").update(
+                    {"domain": enriched.domain, "website": enriched.website}
+                ).eq("id", lead_id).is_("domain", "null").execute()
+            except Exception as exc:
+                if not self._is_unique_violation(exc, "leads_domain_key"):
+                    raise
+                log.info("lead %s: %s is another lead's domain; not set", lead_id, enriched.domain)
+        updates, inserts = _contact_changes(stored, enriched)
+        for contact_id, row in updates:
+            self._db.table("contacts").update(row).eq("id", contact_id).execute()
+        if inserts:
+            self._db.table("contacts").insert(inserts).execute()
+        self._db.table("signals").update({"metadata": enriched.signal.metadata}).eq(
+            "source_url", stored.candidate.signal.source_url
+        ).execute()
+        drafted = bool(enriched.outreach and not stored.has_outreach)
+        if drafted:
+            assert enriched.outreach is not None
+            contacts = (
+                self._db.table("contacts")
+                .select("id, is_primary, email, full_name")
+                .eq("lead_id", lead_id)
+                .order("created_at")
+                .execute()
+                .data
+            )
+            self._db.table("outreach").insert(
+                enriched.outreach.outreach_row(stored.lead_id, _outreach_contact(contacts))
+            ).execute()
+        self._db.table("activities").insert(
+            _search_activity(stored.lead_id, enriched, drafted)
+        ).execute()
         return True
 
     def create_lead(self, candidate: LeadCandidate) -> UUID:

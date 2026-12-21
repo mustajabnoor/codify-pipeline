@@ -76,6 +76,9 @@ class Person(BaseModel):
     twitter: str | None = None
     phone_number: str | None = None
     ref: str | None = None
+    # Their current employer as the provider lists it (name lookups check it).
+    company: str | None = None
+    company_domain: str | None = None
 
     @property
     def full_name(self) -> str | None:
@@ -96,6 +99,12 @@ class ContactFinder(Protocol):
 
     def reveal(self, person: Person) -> Person | None:
         """`person` with their email (may cost a credit), or None."""
+        ...
+
+    def name_finder(self, full_name: str, company: str) -> Person | None:
+        """The email of a named person at a company we have no website for,
+        with the employer the provider lists (the caller checks it), or None.
+        One credit when found."""
         ...
 
 
@@ -166,7 +175,12 @@ class Hunter:
 
     def email_finder(self, domain: str, full_name: str) -> Person | None:
         """The most likely email of a named person. One credit when found."""
-        params = {"domain": domain, "full_name": full_name}
+        return self._find({"domain": domain, "full_name": full_name})
+
+    def name_finder(self, full_name: str, company: str) -> Person | None:
+        return self._find({"company": company, "full_name": full_name})
+
+    def _find(self, params: dict[str, str]) -> Person | None:
         try:
             data = _get(self._client, "Hunter", f"{HUNTER_URL}/email-finder", params)
         except EnrichError as exc:
@@ -177,7 +191,9 @@ class Hunter:
         row = data.get("data") or {}
         if not row.get("email"):
             return None
-        return Person.model_validate({**row, "confidence": row.get("score")})
+        return Person.model_validate(
+            {**row, "confidence": row.get("score"), "company_domain": row.get("domain")}
+        )
 
     def reveal(self, person: Person) -> Person | None:
         return person  # Hunter lists people with their emails
@@ -206,6 +222,11 @@ class Apollo:
 
     def __init__(self, api_key: str, transport: httpx.BaseTransport | None = None) -> None:
         self._api = ApolloAPI(api_key, transport)
+
+    @property
+    def api(self) -> ApolloAPI:
+        """The client, for company lookups by name (agent/enrich/website.py)."""
+        return self._api
 
     def _post(self, path: str, params: list[tuple[str, str]]) -> Any:
         return self._api.post(path, params)
@@ -237,6 +258,9 @@ class Apollo:
     def email_finder(self, domain: str, full_name: str) -> Person | None:
         return self._match([("name", full_name), ("domain", domain)])
 
+    def name_finder(self, full_name: str, company: str) -> Person | None:
+        return self._match([("name", full_name), ("organization_name", company)])
+
     def reveal(self, person: Person) -> Person | None:
         return self._match([("id", person.ref)]) if person.ref else None
 
@@ -248,6 +272,7 @@ class Apollo:
         email = _clean_email(row.get("email"))
         if email is None:
             return None
+        org = row.get("organization") if isinstance(row.get("organization"), dict) else {}
         return Person(
             email=email,
             first_name=row.get("first_name"),
@@ -258,6 +283,8 @@ class Apollo:
             linkedin=row.get("linkedin_url"),
             twitter=row.get("twitter_url"),
             ref=row.get("id"),
+            company=org.get("name"),
+            company_domain=org.get("primary_domain") or org.get("website_url"),
         )
 
 
@@ -293,6 +320,9 @@ class Prospeo:
     def email_finder(self, domain: str, full_name: str) -> Person | None:
         return self._enrich({"full_name": full_name, "company_website": domain})
 
+    def name_finder(self, full_name: str, company: str) -> Person | None:
+        return self._enrich({"full_name": full_name, "company_name": company})
+
     def reveal(self, person: Person) -> Person | None:
         return self._enrich({"person_id": person.ref}) if person.ref else None
 
@@ -302,7 +332,16 @@ class Prospeo:
         if not isinstance(row, dict):
             return None
         email = _clean_email((row.get("email") or {}).get("email"))
-        return self._person(row, email=email) if email else None
+        if not email:
+            return None
+        company = (answer or {}).get("company")
+        company = company if isinstance(company, dict) else {}
+        return self._person(row, email=email).model_copy(
+            update={
+                "company": company.get("name"),
+                "company_domain": company.get("domain") or company.get("website"),
+            }
+        )
 
     @staticmethod
     def _person(row: dict[str, Any], *, email: str | None) -> Person:

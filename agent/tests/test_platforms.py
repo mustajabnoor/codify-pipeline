@@ -242,12 +242,12 @@ def test_backlog_is_scored_once_ai_is_back_on() -> None:
     assert repo.unscored_leads("job_posting", 10) == []
 
 
-def test_backlog_reject_gets_no_draft() -> None:
+def test_backlog_reject_is_drafted_and_stays_rejected() -> None:
     repo, (_, beta) = unscored_repo()
     with cli.RunRecorder(repo, "job_posting") as run:
         cli.score_backlog("job_posting", repo, run, cli.Assessor(FakeAI(score=2), run.add_tokens))
     assert repo.leads[beta]["status"] == "rejected"
-    assert repo.outreach == []
+    assert len(repo.outreach) == 2  # both scored leads have a draft
 
 
 def test_backlog_failure_leaves_lead_for_next_run() -> None:
@@ -315,3 +315,13 @@ def test_summary_says_when_ai_is_off() -> None:
     repo.ai_on = False
     payload = summary_payload(build_summary(repo, datetime.now(UTC)))
     assert "Claude AI is switched off" in str(payload["blocks"])
+
+
+@pytest.mark.usefixtures("feeds")
+def test_each_run_catches_up_older_leads_without_email(monkeypatch: pytest.MonkeyPatch) -> None:
+    """After its new leads, a source run searches contacts for its older
+    leads that have none (agent/main.py email_backlog)."""
+    calls: list[str] = []
+    monkeypatch.setattr(cli, "email_backlog", lambda name, *_args: calls.append(name) or 0)
+    assert run_jobs(job_repo(remoteok=True, weworkremotely=True)) is RunStatus.SUCCESS
+    assert calls == ["job_posting"]
