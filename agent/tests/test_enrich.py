@@ -1,6 +1,7 @@
 """Contact finding and verification, with saved Apollo / Prospeo / Hunter /
 MillionVerifier responses (shaped like each API's documented examples)."""
 
+import io
 import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -12,12 +13,14 @@ import pytest
 from agent import main as cli
 from agent.ai.assess import Assessor
 from agent.core.config import Settings
-from agent.core.db import MemoryRepository
+from agent.core.db import DryRunRepository, MemoryRepository
 from agent.core.models import (
+    Channel,
     ContactIn,
     EmailStatus,
     LeadAssessment,
     LeadCandidate,
+    OutreachDraft,
     RunStatus,
     Service,
 )
@@ -258,8 +261,10 @@ def test_do_not_contact_email_is_never_used() -> None:
 @pytest.mark.parametrize(
     ("candidate", "reason"),
     [
-        (scored(score=5), "score below 6"),
-        (scored(make_candidate(website=None)), "no domain"),
+        (
+            scored(make_candidate(company="u/someone", website=None, source="social")),
+            "no company",
+        ),
         (scored(make_candidate(contacts=[{"email": "a@acme.com"}])), "email already known"),
     ],
 )
@@ -567,12 +572,15 @@ def test_pipeline_enriches_before_drafting() -> None:
     assert draft["contact_id"] == dana["id"]
 
 
-def test_rejected_lead_spends_no_credits() -> None:
-    repo, apis = MemoryRepository(), FakeAPIs()
+def test_rejected_lead_is_searched_and_drafted() -> None:
+    """No score gate: a low scorer gets a contact and a draft, and stays rejected."""
+    repo, apis = MemoryRepository(), FakeAPIs(email_finder="hunter_email_finder_none")
     run_pipeline(FakeAI(score=2), make_enricher(apis), repo)
-    assert apis.requests == []
+    assert "domain-search" in apis.calls
     (lead,) = repo.leads.values()
     assert lead["status"] == "rejected"
+    assert [c["email"] for c in repo.contacts if c["email"]] == ["dana@acme.com"]
+    assert len(repo.outreach) == 1
 
 
 def test_dry_run_needs_enrich_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -593,3 +601,267 @@ def test_no_provider_key_turns_enrichment_off() -> None:
         assert cli.build_enricher(settings, repo, run, dry_run=False, enrich=False) is None
     (row,) = repo.runs.values()
     assert row["status"] == RunStatus.SUCCESS.value
+
+
+# --- leads without a website ----------------------------------------------------
+
+
+def apollo_company_routes(found: bool) -> dict[str, Route]:
+    org = {"id": "org1", "name": "Acme, Inc.", "primary_domain": "acme.com", "city": "Austin"}
+    return {
+        "search": {"organizations": [org] if found else []},
+        "enrich": {"organization": {**org, "industry": "software"}},
+    }
+
+
+def no_website(**extra: Any) -> LeadCandidate:
+    return scored(make_candidate(website=None, **extra))
+
+
+def test_website_by_name_then_the_usual_search() -> None:
+    """A job post without a link: Apollo finds the company's website by its
+    exact name, then the domain search finds the contact."""
+    apis = FakeAPIs(**apollo_company_routes(found=True))
+    result = make_enricher(apis, providers=["apollo"])(no_website())
+    assert result.domain == "acme.com" and result.website == "https://acme.com"
+    assert apis.calls[:2] == ["search", "enrich"]
+    note = result.signal.metadata["enrichment"]
+    assert note["domain_from"] == "apollo:company_name" and note["found"] is True
+    assert [c.email for c in result.contacts] == ["dana@acme.com"]
+
+
+def test_named_person_by_name_and_company() -> None:
+    """No website anywhere: the named CEO is looked up by name + company; the
+    email is kept because Apollo lists Acme as her employer, and its domain
+    becomes the lead's website."""
+    apis = FakeAPIs(**apollo_company_routes(found=False))
+    lead = no_website(contacts=[{"full_name": "Dana Lee", "role": "CEO"}])
+    result = make_enricher(apis, providers=["apollo"])(lead)
+    match = apis.params("match")[-1]
+    assert (match["name"], match["organization_name"]) == ("Dana Lee", "Acme")
+    assert result.domain == "acme.com"
+    (dana,) = result.contacts
+    assert (dana.email, dana.found_via, dana.email_status) == (
+        "dana@acme.com",
+        "apollo:name_finder",
+        EmailStatus.VALID,
+    )
+    note = result.signal.metadata["enrichment"]
+    assert note["domain_from"] == "apollo:name_finder" and note["method"] == "name_finder"
+
+
+def test_name_match_at_another_employer_is_refused() -> None:
+    apis = FakeAPIs(**apollo_company_routes(found=False))
+    lead = no_website(company="Globex", contacts=[{"full_name": "Dana Lee", "role": "CEO"}])
+    result = make_enricher(apis, providers=["apollo"])(lead)
+    assert result.domain is None
+    assert not result.emails
+    assert result.signal.metadata["enrichment"]["found"] is False
+
+
+def test_free_mail_from_a_name_match_is_refused() -> None:
+    person = fixture("apollo_match_dana")
+    person["person"]["email"] = "dana.lee@gmail.com"
+    apis = FakeAPIs(**apollo_company_routes(found=False), match=person)
+    lead = no_website(contacts=[{"full_name": "Dana Lee", "role": "CEO"}])
+    result = make_enricher(apis, providers=["apollo"])(lead)
+    assert result.domain is None and not result.emails
+    assert result.signal.metadata["enrichment"]["verified"] == {"dana.lee@gmail.com": "free_mail"}
+
+
+def test_next_provider_is_asked_by_name() -> None:
+    """Apollo knows nobody; Hunter's email finder by company name does."""
+    apis = FakeAPIs(
+        **apollo_company_routes(found=False),
+        match="apollo_match_none",
+        domain_search=lambda r: (
+            {"data": {}} if "company" in r.url.params else "hunter_domain_search"
+        ),
+    )
+    lead = no_website(contacts=[{"full_name": "Priya Shah", "role": "Founder"}])
+    result = make_enricher(apis, providers=["apollo", "hunter"])(lead)
+    finder = apis.params("email-finder")[-1]
+    assert (finder["company"], finder["full_name"]) == ("Acme", "Priya Shah")
+    assert result.domain == "acme.com"
+    assert result.contacts[0].found_via == "hunter:name_finder"
+
+
+def test_form_d_leads_skip_the_website_lookup() -> None:
+    """The Form D source already looked the company up by name."""
+    apis = FakeAPIs()
+    lead = no_website(contacts=[{"full_name": "Dana Lee", "role": "Executive Officer"}])
+    lead = lead.model_copy(
+        update={"signal": lead.signal.model_copy(update={"platform": "sec_form_d"})}
+    )
+    result = make_enricher(apis, providers=["apollo"])(lead)
+    assert "search" not in apis.calls
+    assert result.domain == "acme.com"
+
+
+def test_no_website_and_nobody_named() -> None:
+    apis = FakeAPIs(**apollo_company_routes(found=False))
+    result = make_enricher(apis, providers=["apollo"])(no_website())
+    assert result.signal.metadata["enrichment"] == {"skipped": "no website or named person"}
+
+
+def test_website_budget_used_up_is_retried_later() -> None:
+    apis = FakeAPIs(**apollo_company_routes(found=False))
+    enricher = make_enricher(apis, providers=["apollo"])
+    enricher.website_lookups_left = {"apollo": 0, "hunter": 0}
+    result = enricher(no_website())
+    assert apis.requests == []
+    assert result.signal.metadata["enrichment"] == {"skipped": "run limit reached"}
+
+
+def test_website_found_for_a_stored_company_merges_into_it() -> None:
+    """The name lookup finds acme.com, already a lead: the new post becomes a
+    signal of that lead instead of a second Acme."""
+    repo = MemoryRepository()
+    existing = repo.create_lead(make_candidate(url="https://jobs.example.com/old"))
+    apis = FakeAPIs(**apollo_company_routes(found=False))
+    post = make_candidate(
+        website=None, url="https://jobs.example.com/new",
+        contacts=[{"full_name": "Dana Lee", "role": "CEO"}],
+    )  # fmt: skip
+    with RunRecorder(repo, "job_posting") as run:
+        enrich = make_enricher(apis, providers=["apollo"])
+        process_candidate(post, repo, run, Assessor(FakeAI(score=8), run.add_tokens, enrich))
+    assert list(repo.leads) == [existing]
+    assert repo.signals["https://jobs.example.com/new"]["lead_id"] == str(existing)
+
+
+# --- email catch-up for older leads (agent/main.py email_backlog) --------------
+
+
+def stored_lead(
+    repo: MemoryRepository,
+    *,
+    score: int,
+    url: str,
+    note: dict[str, Any] | None = None,
+    draft: bool = True,
+    source: str = "job_posting",
+    **candidate: Any,
+) -> Any:
+    lead = scored(make_candidate(url=url, source=source, **candidate), score=score)
+    if note is not None:
+        metadata = {**lead.signal.metadata, "enrichment": note}
+        lead = lead.model_copy(
+            update={"signal": lead.signal.model_copy(update={"metadata": metadata})}
+        )
+    if draft:
+        outreach = OutreachDraft(channel=Channel.EMAIL, subject="s", body="b")
+        lead = lead.model_copy(update={"outreach": outreach})
+    return repo.create_lead(lead)
+
+
+def catch_up_repo() -> tuple[MemoryRepository, dict[str, Any]]:
+    repo = MemoryRepository()
+    ids = {
+        # Rejected before every lead was searched: no search, no draft.
+        "reject": stored_lead(repo, score=2, url="https://j.example/1", draft=False),
+        # Scored 5 and skipped by the old rule; no website, a named founder.
+        "low": stored_lead(
+            repo,
+            score=5,
+            url="https://j.example/2",
+            website=None,
+            note={"skipped": "no domain"},
+            contacts=[{"full_name": "Priya Shah", "role": "Founder"}],
+        ),
+        # Already searched under the current rules: left alone.
+        "searched": stored_lead(
+            repo,
+            score=7,
+            url="https://j.example/3",
+            company="Gamma",
+            website="https://gamma.io",
+            note={"provider": "hunter", "method": "domain_search", "found": False},
+        ),
+        "has_email": stored_lead(
+            repo,
+            score=7,
+            url="https://j.example/4",
+            company="Delta",
+            website="https://delta.io",
+            contacts=[{"email": "x@delta.io"}],
+        ),
+        "funding": stored_lead(
+            repo,
+            score=8,
+            url="https://j.example/5",
+            company="Eps",
+            website="https://eps.io",
+            source="funding",
+            note={"skipped": "score below 6"},
+        ),
+    }
+    return repo, ids
+
+
+def catch_up_apis() -> FakeAPIs:
+    def domain_search(request: httpx.Request) -> Answer:
+        return {"data": {}} if "company" in request.url.params else "hunter_domain_search"
+
+    return FakeAPIs(domain_search=domain_search)
+
+
+def test_email_catch_up() -> None:
+    repo, ids = catch_up_repo()
+    ai = FakeAI()
+    with RunRecorder(repo, "job_posting") as run:
+        assess = Assessor(ai, run.add_tokens, make_enricher(catch_up_apis()))
+        saved = cli.email_backlog("job_posting", repo, run, assess)
+    assert saved == 2 and run.stats.leads_updated == 2
+
+    def emails(lead: Any) -> list[str]:
+        return [c["email"] for c in repo.contacts if c["lead_id"] == str(lead) and c["email"]]
+
+    # The once-rejected lead: a contact and a draft, and still rejected.
+    assert emails(ids["reject"]) == ["dana@acme.com"]
+    assert repo.leads[ids["reject"]]["status"] == "rejected"
+    assert [o["lead_id"] for o in repo.outreach].count(str(ids["reject"])) == 1
+    assert ai.tasks == ["draft"]  # only the lead without a draft
+    # The no-website lead: found by name; acme.com is the other lead's domain,
+    # so its own domain stays empty (no duplicate), but the email is kept.
+    assert emails(ids["low"]) == ["priya@acme.com"]
+    assert repo.leads[ids["low"]]["domain"] is None
+    assert emails(ids["searched"]) == [] and emails(ids["has_email"]) == ["x@delta.io"]
+    assert emails(ids["funding"]) == []
+    notes = [a["note"] for a in repo.activities if a["type"] == "contact_search"]
+    assert notes == [
+        "contact found: dana@acme.com (hunter:domain_search); draft written",
+        "contact found: priya@acme.com (hunter:name_finder)",
+    ]
+    # Nothing is picked again.
+    assert repo.leads_without_email("job_posting", 30) == []
+
+
+def test_email_catch_up_cut_by_the_run_cap_is_retried() -> None:
+    repo, ids = catch_up_repo()
+    with RunRecorder(repo, "job_posting") as run:
+        enrich = make_enricher(catch_up_apis(), max_lookups=0)
+        cli.email_backlog("job_posting", repo, run, Assessor(FakeAI(), run.add_tokens, enrich))
+    waiting = {s.lead_id for s in repo.leads_without_email("job_posting", 30)}
+    assert waiting == {ids["reject"], ids["low"]}
+
+
+def test_email_catch_up_dry_run_writes_nothing() -> None:
+    repo, _ = catch_up_repo()
+    out = io.StringIO()
+    dry = DryRunRepository(reader=repo, out=out)
+    contacts_before = len(repo.contacts)
+    with RunRecorder(dry, "job_posting") as run:
+        assess = Assessor(FakeAI(), run.add_tokens, make_enricher(catch_up_apis()))
+        cli.email_backlog("job_posting", dry, run, assess)
+    assert len(repo.contacts) == contacts_before
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [line["action"] for line in lines] == ["save_enrichment", "save_enrichment"]
+
+
+def test_no_contact_search_no_catch_up() -> None:
+    repo, _ = catch_up_repo()
+    ai = FakeAI()
+    with RunRecorder(repo, "job_posting") as run:
+        assert cli.email_backlog("job_posting", repo, run, Assessor(ai, run.add_tokens)) == 0
+    assert ai.tasks == []

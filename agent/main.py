@@ -40,6 +40,9 @@ RunNotify = Callable[[str, str, RunStats], None]
 # Leads saved while AI was off that one run scores once it's back on; the
 # rest wait for the next run.
 BACKLOG_PER_RUN = 20
+# Older leads per source and run whose contact search predates searching every
+# lead (2026-12-21), or was cut by a run's lookup cap (email_backlog).
+EMAIL_BACKLOG_PER_RUN = 30
 
 
 def build_repository(settings: Settings, *, dry_run: bool) -> Repository:
@@ -297,6 +300,7 @@ def _collect(
         _save_state(name, repo, run, run_config, source)
     if assess is not None:
         score_backlog(name, repo, run, assess)
+        email_backlog(name, repo, run, assess)
 
 
 def _save_state(
@@ -373,6 +377,43 @@ def score_backlog(
                 source_url=candidate.signal.source_url,
             )
     return scored
+
+
+def email_backlog(
+    name: str, repo: Repository, run: RunRecorder, assess: Assessor,
+    limit: int = EMAIL_BACKLOG_PER_RUN,
+) -> int:  # fmt: skip
+    """Search contacts for older leads of this source that have no email
+    (repo.leads_without_email), oldest first, up to `limit`, and draft the ones
+    with no draft (the leads once rejected without one). Uses the run's
+    enricher, so its lookups come out of the same per-run caps, after the new
+    leads. Returns how many were saved; each counts as an updated lead. A
+    failure leaves the lead for the next run."""
+    if assess.enrich is None:
+        return 0  # no contact search in this run (no keys, or a dry run without --enrich)
+    pending = repo.leads_without_email(name, limit)
+    if pending:
+        log.info("searching contacts for %d older lead(s) without an email", len(pending))
+    saved = 0
+    for stored in pending:
+        candidate = stored.candidate
+        domains = [candidate.domain] if candidate.domain else []
+        if repo.is_do_not_contact(domains=domains, emails=candidate.emails):
+            continue
+        try:
+            completed = assess.complete(candidate, draft=not stored.has_outreach)
+            if repo.save_enrichment(stored, completed):
+                saved += 1
+                run.stats.leads_updated += 1
+        except FatalRunError:
+            raise
+        except Exception as exc:
+            run.record_error(
+                f"catching up a lead's contact search failed: {type(exc).__name__}: {exc}",
+                lead_id=str(stored.lead_id),
+                source_url=candidate.signal.source_url,
+            )
+    return saved
 
 
 def main(argv: list[str] | None = None) -> int:

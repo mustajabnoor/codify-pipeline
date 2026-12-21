@@ -44,10 +44,10 @@ from pydantic import ValidationError
 from agent.core.b2b import ApolloAPI, ProviderError, ProviderStopped
 from agent.core.http import get_with_retry, http_client
 from agent.core.models import LeadCandidate
-from agent.core.normalize import normalize_domain
 from agent.core.text import has_phrase, truncate
+from agent.enrich import website
 from agent.enrich.providers import Hunter
-from agent.sources.database import Company, parse_apollo
+from agent.sources.database import Company
 
 PLATFORM = "sec_form_d"
 EDGAR = "https://www.sec.gov"
@@ -82,11 +82,6 @@ US_STATES = frozenset(
         "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "PR", "GU", "VI", "AS", "MP",
     }
 )  # fmt: skip
-_SUFFIXES = re.compile(
-    r"\b(incorporated|inc|corporation|corp|company|co|llc|l\.l\.c|ltd|limited|plc|pbc|"
-    r"p\.b\.c|gmbh|s\.a|sa|bv|ag)\b\.?",
-    re.I,
-)
 
 
 @dataclass(frozen=True)
@@ -318,47 +313,9 @@ class FormDFilters:
         return None
 
 
-_TRAILING_SUFFIX = re.compile(
-    r"[\s,]+(incorporated|inc|corporation|corp|company|co|llc|l\.l\.c|ltd|limited|pbc|p\.b\.c)\.?$",
-    re.I,
-)
-
-
-def search_name(name: str) -> str:
-    """The name to search Apollo with: the filed name without its legal
-    suffix ("Acclaim Software, Inc." -> "Acclaim Software"), as companies are
-    listed there by their trading name."""
-    text = name.strip()
-    while (stripped := _TRAILING_SUFFIX.sub("", text)) != text and stripped:
-        text = stripped
-    return text
-
-
-def normalize_company_name(name: str) -> str:
-    """For matching a filing to an Apollo company: lowercase, no legal suffix
-    (Inc, LLC, Corp...), no punctuation. "Untrivial, Inc." -> "untrivial"."""
-    text = _SUFFIXES.sub(" ", name.lower().replace("&", " and "))
-    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
-
-
 def pick_apollo_match(filing: FormDFiling, rows: list[Any]) -> dict[str, Any] | None:
-    """The Apollo company that is clearly this filer: same normalized name and
-    a domain; when several qualify, the one in the filing's city, else none."""
-    wanted = normalize_company_name(filing.name)
-    if not wanted:
-        return None
-    same = [
-        r
-        for r in rows
-        if isinstance(r, dict)
-        and normalize_company_name(str(r.get("name") or "")) == wanted
-        and (r.get("primary_domain") or r.get("website_url"))
-    ]
-    if len(same) == 1:
-        return same[0]
-    city = (filing.city or "").lower()
-    in_city = [r for r in same if city and str(r.get("city") or "").lower() == city]
-    return in_city[0] if len(in_city) == 1 else None
+    """The Apollo company that is clearly this filer (agent/enrich/website.py)."""
+    return website.pick_apollo_match(filing.name, filing.city, rows)
 
 
 def _money(amount: Decimal) -> str:
@@ -620,33 +577,9 @@ class FormDCollector:
                 )
 
     def _hunter_company(self, hunter: Hunter, filing: FormDFiling) -> Company | None:
-        """Hunter's domain for the company name, accepted only when the
-        organization it lists has the same normalized name."""
-        domain, organization = hunter.company_domain(search_name(filing.name))
-        domain = normalize_domain(domain)
-        if not domain or not organization:
-            self.log.info("%s: Hunter knows no website", filing.name)
-            return None
-        if normalize_company_name(organization) != normalize_company_name(filing.name):
-            self.log.info("%s: Hunter's match %r isn't the same name", filing.name, organization)
-            return None
-        return Company(platform="hunter", ref="", name=organization, domain=domain, enriched=False)
+        """Hunter's domain for the company name, same-name matches only."""
+        return website.hunter_company(hunter, filing.name)
 
     def _apollo_company(self, api: ApolloAPI, filing: FormDFiling) -> Company | None:
         """Search by name (1 credit), then enrich the match (1 credit)."""
-        params = [
-            ("q_organization_name", search_name(filing.name)),
-            ("page", "1"),
-            ("per_page", "10"),
-        ]
-        data = api.post("/mixed_companies/search", params) or {}
-        rows = [*(data.get("organizations") or []), *(data.get("accounts") or [])]
-        match = pick_apollo_match(filing, rows)
-        if match is None:
-            self.log.info("%s: no clear Apollo match; saved without a website", filing.name)
-            return None
-        found = parse_apollo(match, enriched=False)
-        if found is None:
-            return None
-        details = api.get("/organizations/enrich", [("domain", found.domain)]) or {}
-        return parse_apollo(details.get("organization"), enriched=True) or found
+        return website.apollo_company(api, filing.name, filing.city)

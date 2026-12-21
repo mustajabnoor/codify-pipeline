@@ -180,6 +180,15 @@ def email_domain(email: str) -> str:
     return email.rpartition("@")[2]
 
 
+# Free email providers: an address there says nothing about the company's
+# website (same list as the dashboard's dnc.ts FREE_MAIL).
+FREE_MAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com",
+    "yahoo.com", "ymail.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me",
+    "protonmail.com", "gmx.com", "gmx.de", "mail.com", "yandex.com", "zoho.com",
+})  # fmt: skip
+
+
 def normalize_url(value: str) -> str:
     """Canonical form of a signal's source_url: lowercase scheme and host, no
     fragment, no tracking params, no trailing slash. Path case is kept

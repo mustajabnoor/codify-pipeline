@@ -14,6 +14,7 @@ from agent import main as cli
 from agent.core.config import Settings
 from agent.core.db import MemoryRepository, PlatformRow
 from agent.core.models import LeadSource, RunStatus, SourceConfig
+from agent.enrich.website import normalize_company_name, search_name
 from agent.sources import form_d
 from agent.sources.form_d import (
     DEFAULT_CONFIG,
@@ -21,11 +22,9 @@ from agent.sources.form_d import (
     IndexEntry,
     company_url,
     index_url,
-    normalize_company_name,
     parse_daily_index,
     parse_form_d,
     pick_apollo_match,
-    search_name,
     to_candidate,
 )
 from agent.sources.funding import FundingNewsSource
@@ -254,7 +253,9 @@ def run(
     full = {**FundingNewsSource.default_config, "form_d": form_config}
     repo.source_configs = [SourceConfig(source=LeadSource.FUNDING, name="default", config=full)]
     settings = Settings(_env_file=None, apollo_api_key=apollo_key, hunter_api_key=hunter_key)
-    # Score 5: kept, but below the contact search (no enrichment calls).
+    # Contact search (agent/enrich, tested in test_enrich.py) runs for every
+    # lead with its own clients: keep it out of these runs.
+    monkeypatch.setattr(cli, "build_enricher", lambda *_args, **_kwargs: None)
     ai = FakeAI(score=5)
     status = cli.run_source("funding", settings=settings, repo=repo, dry_run=False, ai=ai)
     return status, repo, seen
