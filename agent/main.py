@@ -379,6 +379,11 @@ def score_backlog(
     return scored
 
 
+def _can_search(assess: Assessor) -> bool:
+    enrich = assess.enrich
+    return not isinstance(enrich, Enricher) or enrich.can_search
+
+
 def email_backlog(
     name: str, repo: Repository, run: RunRecorder, assess: Assessor,
     limit: int = EMAIL_BACKLOG_PER_RUN,
@@ -391,11 +396,19 @@ def email_backlog(
     failure leaves the lead for the next run."""
     if assess.enrich is None:
         return 0  # no contact search in this run (no keys, or a dry run without --enrich)
+    if not _can_search(assess):
+        log.info("no contact provider has lookups left: the email catch-up waits for a later run")
+        return 0
     pending = repo.leads_without_email(name, limit)
     if pending:
         log.info("searching contacts for %d older lead(s) without an email", len(pending))
     saved = 0
     for stored in pending:
+        if not _can_search(assess):
+            # Every provider stopped (credits, rate limit) or hit its cap: the
+            # rest stay as they are, so a later run searches them.
+            log.info("no contact provider has lookups left: the rest wait for a later run")
+            break
         candidate = stored.candidate
         domains = [candidate.domain] if candidate.domain else []
         if repo.is_do_not_contact(domains=domains, emails=candidate.emails):

@@ -138,6 +138,12 @@ class Enricher:
     def _available(self) -> list[ContactFinder]:
         return [f for f in self.finders if self.lookups_left[f.name] > 0]
 
+    @property
+    def can_search(self) -> bool:
+        """Some provider can still be asked in this run (it hasn't stopped and
+        has lookups left)."""
+        return bool(self._available())
+
     def _skip_reason(self, candidate: LeadCandidate) -> dict[str, Any] | None:
         if not candidate.domain and not _has_company(candidate):
             reason = "no company"  # e.g. a Reddit user: the draft is a reply
@@ -178,7 +184,8 @@ class Enricher:
     def _website_by_name(self, candidate: LeadCandidate) -> tuple[Company | None, bool]:
         """The company's website from its name: Apollo, then Hunter, each
         within its per-run budget and on an exact-name match only. Also
-        whether any provider was asked."""
+        whether any provider answered (a stopped or failing one doesn't count,
+        so the lead is tried again on a later run)."""
         name, city = candidate.company_name, candidate.city
         asked = False
         for finder in list(self.finders):
@@ -186,7 +193,6 @@ class Enricher:
             if budget <= 0 or not isinstance(finder, Apollo | Hunter):
                 continue
             self.website_lookups_left[finder.name] = budget - 1
-            asked = True
             try:
                 if isinstance(finder, Apollo):
                     company = website.apollo_company(finder.api, name, city)
@@ -201,6 +207,7 @@ class Enricher:
                     f"website lookup failed: {exc}", source_url=candidate.signal.source_url
                 )
                 continue
+            asked = True
             if company is not None:
                 return company, True
         return None, asked

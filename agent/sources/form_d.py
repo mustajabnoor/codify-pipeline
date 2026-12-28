@@ -118,6 +118,16 @@ def company_url(cik: str) -> str:
     return f"{EDGAR}/cgi-bin/browse-edgar?action=getcompany&CIK={int(cik)}&type=D"
 
 
+def no_such_index(response: httpx.Response) -> bool:
+    """EDGAR has no index for that day (a holiday, or not published yet).
+    The archive answers 404, or 403 with its storage's XML "AccessDenied" error
+    (checked 2026-12-28: 24 and 25 Dec, and a made-up date, all answer that);
+    SEC's fair-access block is a 403 with an HTML page instead."""
+    if response.status_code == 404:
+        return True
+    return response.status_code == 403 and b"<Code>AccessDenied</Code>" in response.content
+
+
 def index_url(day: date) -> str:
     quarter = (day.month - 1) // 3 + 1
     return f"{EDGAR}/Archives/edgar/daily-index/{day.year}/QTR{quarter}/form.{day:%Y%m%d}.idx"
@@ -497,7 +507,7 @@ class FormDCollector:
                 response = get_with_retry(client, url)
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
-                if status == 404:
+                if no_such_index(exc.response):
                     answered = True  # a holiday, or not published yet
                     continue
                 if status == 403:

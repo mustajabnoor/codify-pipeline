@@ -13,7 +13,7 @@ import pytest
 from agent import main as cli
 from agent.ai.assess import Assessor
 from agent.core.config import Settings
-from agent.core.db import DryRunRepository, MemoryRepository
+from agent.core.db import DryRunRepository, MemoryRepository, needs_email_search
 from agent.core.models import (
     Channel,
     ContactIn,
@@ -713,6 +713,19 @@ def test_website_budget_used_up_is_retried_later() -> None:
     assert result.signal.metadata["enrichment"] == {"skipped": "run limit reached"}
 
 
+APOLLO_NO_CREDITS = (422, {"error": "You have insufficient credits! Upgrade your plan."})
+
+
+def test_website_lookup_without_credits_is_retried_later() -> None:
+    """Apollo is out of credits: the company wasn't looked up, so the lead is
+    searched again on a later run rather than marked as having no website."""
+    apis = FakeAPIs(search=APOLLO_NO_CREDITS)
+    errors = Errors()
+    result = make_enricher(apis, providers=["apollo"], errors=errors)(no_website())
+    assert result.signal.metadata["enrichment"] == {"skipped": "run limit reached"}
+    assert "website lookup stopped" in errors.calls[0][0]
+
+
 def test_website_found_for_a_stored_company_merges_into_it() -> None:
     """The name lookup finds acme.com, already a lead: the new post becomes a
     signal of that lead instead of a second Acme."""
@@ -838,12 +851,50 @@ def test_email_catch_up() -> None:
 
 
 def test_email_catch_up_cut_by_the_run_cap_is_retried() -> None:
+    """No lookups left: the catch-up leaves every lead as it was."""
     repo, ids = catch_up_repo()
     with RunRecorder(repo, "job_posting") as run:
         enrich = make_enricher(catch_up_apis(), max_lookups=0)
-        cli.email_backlog("job_posting", repo, run, Assessor(FakeAI(), run.add_tokens, enrich))
+        assess = Assessor(FakeAI(), run.add_tokens, enrich)
+        assert cli.email_backlog("job_posting", repo, run, assess) == 0
+    assert not [a for a in repo.activities if a["type"] == "contact_search"]
     waiting = {s.lead_id for s in repo.leads_without_email("job_posting", 30)}
     assert waiting == {ids["reject"], ids["low"]}
+
+
+def test_email_catch_up_stops_when_every_provider_stopped() -> None:
+    """Hunter refuses the key (out of credits alike) on the first lead: the
+    catch-up stops there instead of marking the rest, and the first lead,
+    whose lookup failed, is searched again later too."""
+    repo, ids = catch_up_repo()
+    with RunRecorder(repo, "job_posting") as run:
+        enrich = make_enricher(FakeAPIs(hunter_status=401))
+        assess = Assessor(FakeAI(), run.add_tokens, enrich)
+        assert cli.email_backlog("job_posting", repo, run, assess) == 1
+    assert len([a for a in repo.activities if a["type"] == "contact_search"]) == 1
+    waiting = {s.lead_id for s in repo.leads_without_email("job_posting", 30)}
+    assert waiting == {ids["reject"], ids["low"]}
+
+
+@pytest.mark.parametrize(
+    ("note", "contacts", "searched_again"),
+    [
+        (None, [], True),
+        ({"skipped": "provider stopped"}, [], True),
+        ({"skipped": "run limit reached"}, [], True),
+        ({"skipped": "score below 6"}, [], True),
+        ({"error": "Hunter returned HTTP 500"}, [], True),
+        ({"provider": "hunter", "method": "domain_search", "found": False}, [], False),
+        ({"skipped": "no website or named person"}, [], False),
+        ({"skipped": "no company"}, [], False),
+        (None, [{"email": "a@b.co"}], False),
+    ],
+)
+def test_needs_email_search(
+    note: dict[str, Any] | None, contacts: list[dict[str, Any]], searched_again: bool
+) -> None:
+    metadata = {} if note is None else {"enrichment": note}
+    assert needs_email_search({"metadata": metadata}, contacts) is searched_again
 
 
 def test_email_catch_up_dry_run_writes_nothing() -> None:
