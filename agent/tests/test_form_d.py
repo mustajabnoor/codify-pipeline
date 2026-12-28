@@ -372,8 +372,40 @@ def test_apollo_lookups_are_capped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(searches) == 1
 
 
+# What EDGAR's archive answers for a day without an index (24 and 25 Dec 2026,
+# or a date that doesn't exist), and SEC's fair-access block page.
+NO_INDEX = (
+    b'<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>AccessDenied</Code>'
+    b"<Message>Access Denied</Message><RequestId>X</RequestId></Error>"
+)
+BLOCKED = "<html><head><title>SEC.gov | Request Rate Threshold Exceeded</title></head></html>"
+
+
+def test_holidays_without_an_index_are_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Christmas Eve and Day had no index: the archive answers 403 with its
+    storage's AccessDenied error, which isn't SEC refusing us."""
+    edgar = routes()
+    edgar[index_url(date(2026, 12, 15))] = httpx.Response(403, content=NO_INDEX)
+    edgar[index_url(date(2026, 12, 14))] = httpx.Response(403, content=NO_INDEX)
+    status, repo, _ = run(monkeypatch, edgar=edgar)
+    assert status is RunStatus.SUCCESS
+    assert sorted(lead["company_name"] for lead in repo.leads.values()) == [
+        "Acclaim Software, Inc.",
+        "Untrivial, Inc.",
+    ]
+
+
+def test_no_index_at_all_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar = {
+        index_url(date(2026, 12, d)): httpx.Response(403, content=NO_INDEX) for d in (14, 15, 16)
+    }
+    status, repo, _ = run(monkeypatch, edgar=edgar)
+    assert status is RunStatus.SUCCESS
+    assert not repo.leads
+
+
 def test_sec_refusing_stops_form_d(monkeypatch: pytest.MonkeyPatch) -> None:
-    refused = {index_url(date(2026, 12, 16)): httpx.Response(403)}
+    refused = {index_url(date(2026, 12, 16)): httpx.Response(403, text=BLOCKED)}
     status, repo, _ = run(monkeypatch, edgar=refused)
     assert status is RunStatus.FAILED
     assert not repo.leads

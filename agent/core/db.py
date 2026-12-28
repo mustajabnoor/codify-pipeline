@@ -281,9 +281,12 @@ def _scored_activity(lead_id: UUID, assessed: LeadCandidate) -> dict[str, Any]:
 
 
 # Contact-search notes from before every lead was searched (2026-12-21), and
-# the one a run's lookup cap leaves: such leads are searched again by the
-# daily email catch-up (agent/main.py email_backlog).
-RETRY_SEARCH_SKIPS = frozenset({"score below 6", "no domain", "run limit reached"})
+# the ones a run's lookup cap or a stopped provider (no credits, rate limit)
+# leaves: such leads are searched again by the daily email catch-up
+# (agent/main.py email_backlog), as are leads whose lookups all failed.
+RETRY_SEARCH_SKIPS = frozenset(
+    {"score below 6", "no domain", "run limit reached", "provider stopped"}
+)
 CATCH_UP_STATUSES = ("new", "reviewing", "rejected")
 # Leads read per page, and at most, when looking for ones to catch up.
 CATCH_UP_PAGE = 200
@@ -291,12 +294,17 @@ CATCH_UP_SCAN_MAX = 5000
 
 
 def needs_email_search(signal: dict[str, Any], contacts: list[dict[str, Any]]) -> bool:
-    """No email yet, and the lead's first signal shows no search under the
-    current rules (none at all, or an old or capped skip)."""
+    """No email yet, and the lead's first signal shows no finished search
+    under the current rules: none at all, an old or cut-short skip, or a
+    search whose every lookup failed (no provider answered)."""
     if any(c.get("email") for c in contacts):
         return False
     note = (signal.get("metadata") or {}).get("enrichment")
-    return note is None or (isinstance(note, dict) and note.get("skipped") in RETRY_SEARCH_SKIPS)
+    if note is None:
+        return True
+    if not isinstance(note, dict):
+        return False
+    return note.get("skipped") in RETRY_SEARCH_SKIPS or ("error" in note and "found" not in note)
 
 
 def _stored_assessment(lead: dict[str, Any]) -> LeadAssessment | None:
